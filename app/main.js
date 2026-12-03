@@ -35,12 +35,30 @@ delete cfg.settings.frontInGarage;   // the main app is never forced on top; onl
 const FONTS = ['Segoe UI', 'Bahnschrift', 'Arial', 'Verdana', 'Tahoma', 'Calibri', 'Trebuchet MS', 'Consolas'];
 let saveTimer = null;
 function saveCfg() { clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { fs.mkdirSync(path.dirname(CFG_FILE), { recursive: true }); fs.writeFileSync(CFG_FILE, JSON.stringify(cfg, null, 2)); } catch (e) {} }, 300); }
+// where the other switched-on overlays are (the live window if it's open, else the saved spot)
+function ovRects(except) {
+  const out = [];
+  for (const [k, o] of Object.entries(cfg.overlays || {})) { if (k === except || !o || !o.enabled || !OVERLAYS[k]) continue;
+    const b = wins[k] && !wins[k].isDestroyed() ? wins[k].getBounds() : { x: o.x, y: o.y, width: o.w, height: o.h }; out.push(b); }
+  return out; }
+const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+// a free spot for an overlay: down the right-hand side first, then column by column to the left; never on top of another overlay
+function freeSpot(id, w, h) {
+  const wa = screen.getPrimaryDisplay().workArea, others = ovRects(id), pad = 10;
+  for (let x = wa.x + wa.width - w - 20; x >= wa.x; x -= 40)
+    for (let y = wa.y + 20; y + h <= wa.y + wa.height; y += 40) {
+      const r = { x: x - pad, y: y - pad, width: w + 2 * pad, height: h + 2 * pad };
+      if (!others.some(o => overlapArea(r, o) > 0)) return { x, y };
+    }
+  return { x: wa.x + wa.width - w - 40, y: wa.y + Math.round(wa.height * 0.12) };
+}
+// mostly hidden behind another switched-on overlay (more than half of it covered)?
+function buried(id, c) { const r = { x: c.x, y: c.y, width: c.w, height: c.h }; return ovRects(id).some(o => overlapArea(r, o) > 0.5 * c.w * c.h); }
 function ovCfg(id) {
   if (!cfg.overlays[id]) {
-    const d = OVERLAYS[id], wa = screen.getPrimaryDisplay().workArea;
-    const i = Object.keys(OVERLAYS).indexOf(id);   // stack new overlays so they don't start on top of each other
+    const d = OVERLAYS[id], p = freeSpot(id, d.w, d.h);   // new overlays start where no other overlay is
     cfg.overlays[id] = { enabled: id === 'garage',   // the garage list is on by default (single-screen users need it)
-      x: wa.x + wa.width - d.w - 40, y: wa.y + Math.round(wa.height * 0.12) + i * 380, w: d.w, h: d.h, opacity: 1, units: 'kPa' };
+      x: p.x, y: p.y, w: d.w, h: d.h, opacity: 1, units: 'kPa' };
     saveCfg();
   }
   const c = cfg.overlays[id];
@@ -121,6 +139,10 @@ function applyOverlays() {
   for (const id of Object.keys(OVERLAYS)) {
     const c = ovCfg(id), need = c.enabled || voiceOn(id);
     if (!need) { closeOverlay(id); continue; }
+    // once per overlay: one that's switched on but mostly hidden behind another (a new overlay dropped into a corner that's taken)
+    // is moved to a free spot; after that, wherever you put it stays
+    if (c.enabled && !c.unburied && !editMode && buried(id, c)) { const p = freeSpot(id, c.w, c.h); c.x = p.x; c.y = p.y; c.unburied = 1; saveCfg();
+      if (wins[id]) wins[id].setBounds({ x: c.x, y: c.y, width: c.w, height: c.h }); }
     openOverlay(id);
     const w = wins[id]; if (w && !w.webContents.isLoading()) { if (c.enabled) { if (!w.isVisible()) w.showInactive(); } else w.hide(); }
     if (w) { const b = w.getBounds(), cc = { x: b.x, y: b.y, w: b.width, h: b.height }; if (onScreen(cc)) w.setBounds({ x: cc.x, y: cc.y, width: cc.w, height: cc.h }); }
@@ -179,7 +201,10 @@ ipcMain.handle('overlay:list', () => Object.entries(OVERLAYS).map(([id, d]) => (
 ipcMain.handle('overlay:set', (_e, id, patch) => {
   if (!OVERLAYS[id]) return;
   const c = ovCfg(id); Object.assign(c, patch); saveCfg();
+  // switched on while sitting behind another overlay: move it to a free spot, and bring it to the front
+  if (patch.enabled && buried(id, c)) { const p = freeSpot(id, c.w, c.h); c.x = p.x; c.y = p.y; saveCfg(); if (wins[id]) wins[id].setBounds({ x: c.x, y: c.y, width: c.w, height: c.h }); }
   if ('enabled' in patch) applyOverlays();
+  if (patch.enabled && wins[id]) { try { wins[id].moveTop(); } catch (e) {} }
   if (wins[id] && 'opacity' in patch) wins[id].setOpacity(c.opacity);
   if (wins[id] && ('text' in patch || 'font' in patch)) wins[id].webContents.send('overlay-style', styleOf(c));
   if ('fit' in patch && wins[id]) {   // resize the window to the text size (keeps the original shape)
