@@ -126,11 +126,15 @@ function draw(){
   c.beginPath(); c.moveTo(cx-R,cy); c.lineTo(cx+R,cy); c.moveTo(cx,cy-R); c.lineTo(cx,cy+R); c.stroke();
   c.fillStyle="rgba(255,255,255,.35)"; c.font="9px system-ui"; c.textAlign="center"; c.fillText("ACCEL",cx,cy-R+9); c.fillText("BRAKE",cx,cy+R-3); c.textAlign="left";
   // the limit at this speed
-  if (L && L.some(Number.isFinite)){ c.beginPath(); let first=true;
-    for (let d=0; d<=NB; d++){ const v=L[d%NB]; if (!Number.isFinite(v)) continue; const ang=(d%NB)*15*Math.PI/180, [px,py]=P(v*Math.cos(ang), v*Math.sin(ang)); if (first){ c.moveTo(px,py); first=false; } else c.lineTo(px,py); }
-    c.closePath(); c.fillStyle="rgba(95,211,141,.07)"; c.fill(); c.strokeStyle="rgba(95,211,141,.85)"; c.lineWidth=1.6; c.stroke();
-    c.beginPath(); for (let d=0; d<=NB; d++){ const v=L[d%NB]*0.78; if (!Number.isFinite(v)) continue; const ang=(d%NB)*15*Math.PI/180, [px,py]=P(v*Math.cos(ang), v*Math.sin(ang)); d?c.lineTo(px,py):c.moveTo(px,py); }
-    c.closePath(); c.setLineDash([3,4]); c.strokeStyle="rgba(74,156,240,.45)"; c.lineWidth=1; c.stroke(); c.setLineDash([]); }
+  // drawn as a smooth curve: the 24 directions are lightly averaged with their neighbours, then joined with curves through the
+  // midpoints, so the outline reads as one shape rather than a 24-sided polygon
+  if (L && L.every(Number.isFinite)){
+    const sm=L.map((v,d)=>0.25*L[(d+NB-1)%NB]+0.5*v+0.25*L[(d+1)%NB]);
+    const curve=k=>{ const pt=sm.map((v,d)=>{ const a=d*15*Math.PI/180; return P(v*k*Math.cos(a), v*k*Math.sin(a)); });
+      c.beginPath(); const mid=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2], m0=mid(pt[NB-1],pt[0]); c.moveTo(m0[0],m0[1]);
+      for (let d=0; d<NB; d++){ const m=mid(pt[d],pt[(d+1)%NB]); c.quadraticCurveTo(pt[d][0],pt[d][1],m[0],m[1]); } c.closePath(); };
+    curve(1); c.fillStyle="rgba(95,211,141,.07)"; c.fill(); c.strokeStyle="rgba(95,211,141,.85)"; c.lineWidth=1.8; c.stroke();
+    curve(0.78); c.setLineDash([3,4]); c.strokeStyle="rgba(74,156,240,.45)"; c.lineWidth=1; c.stroke(); c.setLineDash([]); }
   // the last second: a fading trail, then the dot (blue under, green at the limit, red sliding)
   for (let i=0;i<S.trail.length;i++){ const [x,y]=S.trail[i], [px,py]=P(x,y); c.fillStyle=`rgba(238,240,244,${0.05+0.35*i/S.trail.length})`; c.beginPath(); c.arc(px,py,1.6,0,7); c.fill(); }
   if (cur){ const [px,py]=P(cur[0],cur[1]), col=S.slide?"#ff5d5d":Number.isFinite(S.u)&&S.u>=0.88?"#5fd38d":Number.isFinite(S.u)&&S.u>=0.78?"#8cc4f7":"#4a9cf0"; c.fillStyle=col; c.beginPath(); c.arc(px,py,6,0,7); c.fill(); c.strokeStyle="#0e1015"; c.lineWidth=1.5; c.stroke(); }
