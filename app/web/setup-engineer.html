@@ -6577,7 +6577,7 @@ const TECH_TIPS = {
   hEarly:"You're on the throttle well before the apex: if the car pushes wide, wait a moment longer.",
   hProg: "Squeeze the throttle on progressively and keep it going: lifting again after you pick it up costs drive.",
   hTrac: "The rear slides or the car pushes on the power: open the steering as you add throttle, and add it a little more gently.",
-  hLine: "You run wide past the track edge here: a little less speed in, or wait a moment longer before full throttle, so the car stays on the road.",
+  hLine: "You go off track here: a little less speed in, or wait a moment longer before full throttle, so the car stays on the road.",
 };
 function techPass(p, B){
   const braked = p.peak>0.3 && Number.isFinite(p.trail);
@@ -6604,7 +6604,7 @@ function techPass(p, B){
     hPick: Number.isFinite(p.pickRel) ? (p.pickRel>12 ? lin(p.pickRel, 45, 12) : p.pickRel<-30 ? 0.5 : 1) : NaN,
     hProg: p.lifts===0 ? 1 : p.lifts===1 ? 0.5 : 0,
     hTrac: p.exitSlide ? 0 : p.usPower>US_PUSH ? 0.5 : 1,
-    hLine: p.offT>=0.1 ? 0 : p.paintT>=0.3 ? 0.4 : 1,     // stayed on the track (kerbs are fine)
+    hLine: p.offT>=0.1 ? 0 : 1,     // stayed on the track (paint and kerbs are fine; only off track counts)
     hHover: Number.isFinite(p.hoverT) ? lin(p.hoverT, 1.0, 0.3) : NaN };   // part-throttle hovering on exit = the line is too tight
   return {T, I, H, pickRel:p.pickRel, trail:p.trail};
 }
@@ -6711,10 +6711,10 @@ function coachCorners(run, A){
       const lockGrow = stPost-stPre > 0.06, bigLock = Math.max(stPre,stPost) > Math.PI/2 && ch.Speed[apex]*3.6 > 75;
       let hoverT=0; if (pick>=0) for (let j=pick;j<=(full>=0?full:j3);j++){ const th=ch.Throttle[j]; if (th>0.3 && th<0.6) hoverT+=1/run.tick; }
       let offT=0, paintT=0; { const M=ch.PlayerTrackSurfaceMaterial, PS=ch.PlayerTrackSurface, jEnd=Math.min(l.e-1, j3+Math.round(run.tick*1.5));
-        for (let j=(ti>=0?ti:j0);j<=jEnd;j++){ const m=M?M[j]:NaN; if ((PS&&PS[j]===0) || m>=15) offT+=1/run.tick; else if ((m===9||m===10) && j>apex) paintT+=1/run.tick; } }   // paint before the apex is the inside of the corner
+        for (let j=(ti>=0?ti:j0);j<=jEnd;j++){ const m=M?M[j]:NaN; if (PS ? PS[j]===0 : m>=15) offT+=1/run.tick; else if ((m===9||m===10) && j>apex) paintT+=1/run.tick; } }   // paint before the apex is the inside of the corner
       per.push({best:l===A.best, lap:l.lap, brk, peak, trail: ti>=0 ? ch.Brake[ti] : NaN, trailAvg: trailN? trailSum/trailN : NaN, trailT, absTI: absTI/run.tick, slideTI, usTI, usPower, usEntry, usMid,
         vTI: ti>=0 ? ch.Speed[ti]*3.6 : NaN, pickRel: pick>=0 ? dist(pick)-dist(apex) : NaN,
-        reapply, dump, relFrac, corrE, lifts, exitSlide, offT, paintT, ovl, trailApex, sag, lockGrow, bigLock, hoverT, wide: offT>=0.1 || paintT>=0.3, pickFull: pick>=0&&full>=0 ? (full-pick)/run.tick : NaN,
+        reapply, dump, relFrac, corrE, lifts, exitSlide, offT, paintT, ovl, trailApex, sag, lockGrow, bigLock, hoverT, wide: offT>=0.1, pickFull: pick>=0&&full>=0 ? (full-pick)/run.tick : NaN,
         ti: ti>=0 ? dist(ti) : NaN, apexD: dist(apex), coast, pick: pick>=0?dist(pick):NaN, full: full>=0?dist(full):NaN, vmin:ch.Speed[apex]*3.6, corr, time:ch.SessionTime[j3]-ch.SessionTime[j0]});
     }
     // the reference is your OPTIMAL lap: your fastest pass through this corner on any lap (not just the best lap)
