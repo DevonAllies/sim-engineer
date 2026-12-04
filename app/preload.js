@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld('se', {
   teamCloudCreate: (name, owner) => ipcRenderer.invoke('team:cloudCreate', name, owner),
   teamCloudJoin: (code) => ipcRenderer.invoke('team:cloudJoin', code),
   teamCloudLeave: () => ipcRenderer.invoke('team:cloudLeave'),
+  teamCloudCopyOld: () => ipcRenderer.invoke('team:cloudCopyOld'),
   eventReplies: (id) => ipcRenderer.invoke('event:replies', id),
   // team events (one folder per race inside the team folder)
   eventAll: () => ipcRenderer.invoke('event:all'),

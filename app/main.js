@@ -330,12 +330,14 @@ ipcMain.handle('learn:histInfo', () => { const H = learnLoad().hist, by = {};
   return Object.values(by); });
 // ---------- team folder (Google Drive for desktop, OneDrive, Dropbox: any synced folder) ----------
 // <team folder>\laps\<car>\<track>\<driver> <date time> L<lap>.json.gz : one compressed lap each, written by whoever drove it
-const teamDir = () => cfg.settings.teamDir || '';
+// teams now go through the team server; the old Google Drive folder (settings.teamDir) is only read once, to copy its laps over
+const teamDir = () => '';
 const TC = require('./teamcloud')({ cfg, saveCfg, app, dataDir: () => DATA_DIR() });
 const teamHandle = (name, fn) => ipcMain.handle(name, (e, ...a) => (TC.on() && TC.calls[name]) ? TC.calls[name](...a) : fn(e, ...a));
 ipcMain.handle('team:cloudCreate', async (_e, name, owner) => { try { return await TC.create(name, owner); } catch (e) { return { error: String(e.message || e) }; } });
 ipcMain.handle('team:cloudJoin', (_e, code) => TC.join(code));
 ipcMain.handle('team:cloudLeave', () => TC.leave());
+ipcMain.handle('team:cloudCopyOld', () => TC.copyOld());
 const safeRel = (rel) => { const p = path.normalize(String(rel || '')).replace(/^([\\/])+/, ''); if (!p || p.includes('..') || path.isAbsolute(p)) throw new Error('bad path'); return p; };
 teamHandle('team:get', () => ({ dir: teamDir(), driver: cfg.settings.teamDriver || '', auto: cfg.settings.teamAuto !== false, eventDir: eventDir() }));
 teamHandle('team:set', (_e, patch) => { for (const k of ['teamDriver', 'teamAuto']) if (patch && patch[k] !== undefined) cfg.settings[k] = patch[k]; saveCfg(); return true; });

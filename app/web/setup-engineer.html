@@ -2771,10 +2771,9 @@ async function renderEvents(){
   if (!window.se || !window.se.eventAll){ box.innerHTML=`<h2>Team events</h2><p class="muted">Team events work in the installed app.</p>`; return; }
   await teamLoadCfg(); await evLoad();
   if (!TEAM.dir){ box.innerHTML=`<h2>Team events <small>one race, shared with your team</small></h2>
-    <section><h3 style="margin:0 0 6px">First, the team folder (once)</h3><ol style="margin:4px 0 0 18px;font-size:13px">
-      <li><b>One person</b> makes a folder in Google Drive, e.g. <i>Setup Engineer team</i>, then <b>Share</b> → add the teammates as <b>Editors</b> (or General access: anyone with the link, Editor) → <b>Copy link</b>, and posts the link on Discord.</li>
-      <li><b>Everyone</b> opens the link, then on the folder: <b>Organize → Add shortcut → My Drive</b>. Google Drive for desktop syncs it to the PC.</li>
-      <li><b>Everyone</b> points Setup Engineer at it: <b>Settings → Learning → Team folder → Choose folder</b> (a teammate's link goes in <b>Join a team</b> there; once you're in, <b>Copy invite for Discord</b> writes the message for the next person) (it's under your Google Drive, e.g. <code>G:\\My Drive\\Setup Engineer team</code>), and types their name there.</li></ol>
+    <section><h3 style="margin:0 0 6px">First, the team (once)</h3><ol style="margin:4px 0 0 18px;font-size:13px">
+      <li><b>One person</b> goes to <b>Settings → Learning → Team</b>, types a team name, clicks <b>Create</b>, then <b>Copy the invite for Discord</b> and posts it.</li>
+      <li><b>Everyone else</b> puts the code in <b>Join a team</b> there and clicks <b>Join</b>, and types their name.</li></ol>
       <p class="muted" style="font-size:12px;margin:6px 0 0">Only the people the folder is shared with can see it. After this, events are made and joined from this page.</p></section>`; return; }
   const meName=TEAM.driver||(runs[current]?myName(runs[current]):"");
   if (meName && window.se.teamHello) await window.se.teamHello(meName, APPVER);
@@ -2817,9 +2816,9 @@ async function renderEvents(){
       <h3 style="font-size:14px;margin:12px 0 4px">After the race</h3>
       <div class="row" style="gap:8px;flex-wrap:wrap"><button class="ghost" id="evopen" style="padding:3px 10px">Open the event folder</button><button class="ghost" id="evkeep" style="padding:3px 10px">Close: keep the plan and summaries, delete the lap traces</button><button class="ghost" id="evmine" style="padding:3px 10px">Remove my data from this event</button>${active.by===me?`<button class="ghost" id="evdel" style="padding:3px 10px">Delete the whole event</button>`:""}</div></section>`; }
   box.innerHTML=`<h2>Team events <small>one race, one car and track, shared only with your team</small></h2>
-    <section><h3 style="margin:0 0 6px">The team <small class="muted" style="font-weight:400">${members.length} member${members.length===1?"":"s"}: everyone whose app uses this team folder</small></h3>
+    <section><h3 style="margin:0 0 6px">The team <small class="muted" style="font-weight:400">${members.length} member${members.length===1?"":"s"}: everyone in the team</small></h3>
       ${members.length?`<div style="display:flex;flex-wrap:wrap;gap:8px">${members.map(m=>{ const on=m.onTrack && Date.now()-m.onTrack.at<20*60000 && (!m.last || m.last.at<m.onTrack.at); return `<div class="gcard" style="padding:6px 10px;min-width:220px"><b>${esc(m.name)}</b>${m.name===meName?" <span class='muted'>(you)</span>":""} ${on?'<span class="tag" style="background:var(--good);color:#fff">on track now</span>':""}<div class="muted" style="font-size:11px">seen ${ago(m.seen)}${m.version?` · v${esc(m.version)}`:""}</div><div style="font-size:12px;margin-top:2px">${on?`${esc(m.onTrack.carName)} at ${esc(m.onTrack.trackName)}`:m.last?`last drove ${esc(m.last.carName)} at ${esc(m.last.trackName)} · ${ago(m.last.at)}${m.last.laps?` · ${m.last.laps} clean laps`:""}${m.last.best?`, best ${fmtTime(m.last.best)}`:""}`:'<span class="muted">no stint since joining</span>'}</div></div>`; }).join("")}</div>`:`<p class="muted" style="font-size:13px">Nobody yet. Set your name in Settings → Learning → Team folder.</p>`}</section>
-    <section><h3 style="margin:0 0 6px">Events in the team folder</h3>${upcoming.length?`<div class="tablewrap"><table style="font-size:13px"><tr><th>Event</th><th>Car</th><th>Track</th><th>Date</th><th></th></tr>${upcoming.map(evRow).join("")}</table></div>`:'<p class="muted" style="font-size:13px">No events yet. Start one below; it shows up here for everyone in the team folder.</p>'}</section>
+    <section><h3 style="margin:0 0 6px">Team events</h3>${upcoming.length?`<div class="tablewrap"><table style="font-size:13px"><tr><th>Event</th><th>Car</th><th>Track</th><th>Date</th><th></th></tr>${upcoming.map(evRow).join("")}</table></div>`:'<p class="muted" style="font-size:13px">No events yet. Start one below; it shows up here for everyone in the team folder.</p>'}</section>
     ${detail}
     <section><h3 style="margin:0 0 6px">Start a new event</h3>
       <div class="row" style="gap:6px;margin:0 0 8px">${[["schedule","From the iRacing schedule"],["manual","Enter it yourself (leagues and others)"]].map(([k,l])=>`<button class="${EV_SRC===k?"":"ghost "}evsrc" data-k="${k}" style="padding:3px 12px">${l}</button>`).join("")}</div>
@@ -2834,7 +2833,7 @@ async function renderEvents(){
         ${EV_FORM.combo==="type"?`Car <input id="evcarname" value="${esc(EV_FORM.carName||"")}" placeholder="e.g. Acura NSX GT3 EVO 22" style="width:180px"> Track <input id="evtrackname" value="${esc(EV_FORM.trackName||"")}" placeholder="e.g. Spa" style="width:150px">`:""}
         Date <input id="evdate" type="date" value="${esc(EV_FORM.date||"")}"> Length <input id="evhrs" type="number" step="0.5" min="0" value="${esc(EV_FORM.hours||"")}" style="width:55px"> h or <input id="evlaps" type="number" min="0" value="${esc(EV_FORM.laps||"")}" style="width:55px"> laps
         <button id="evcreate" style="padding:3px 12px">Start the event</button></div>
-      <p class="muted" style="font-size:12px;margin:6px 0 0">Pick a car and track you've driven, or type them: stints are matched to the event by name. Everyone in the team folder sees the event within a minute or two and chooses to join or not. Starting it as ${esc(me||"you")} (your name is set in Settings → Learning → Team folder).</p>`}</section>`;
+      <p class="muted" style="font-size:12px;margin:6px 0 0">Pick a car and track you've driven, or type them: stints are matched to the event by name. Everyone in the team sees the event within a minute or two and chooses to join or not. Starting it as ${esc(me||"you")} (your name is set in Settings → Learning → Team folder).</p>`}</section>`;
   document.querySelectorAll(".evresp").forEach(b=>b.onclick=async()=>{ await window.se.eventRespond(b.dataset.id, b.dataset.how); if (me && window.se.eventReply && /^(join|decline|leave|active)$/.test(b.dataset.how)) await window.se.eventReply(b.dataset.id, me, b.dataset.how==="decline"?"no":b.dataset.how==="leave"?"paused":"in"); await teamLoadCfg(); TEAMREF={}; renderEvents(); });
   evWriteFiles();
   document.querySelectorAll(".evsrc").forEach(b=>b.onclick=()=>{ EV_SRC=b.dataset.k; renderEvents(); });
@@ -2853,7 +2852,7 @@ async function renderEvents(){
     await window.se.eventRespond(id, "join"); if (window.se.eventReply) await window.se.eventReply(id, me||"someone", "in"); EV_FORM={}; await teamLoadCfg(); TEAMREF={}; renderEvents(); };
   const opt=()=>{ EV_OPT={hours:+$("#evhours").value||0, tank:+$("#evtank").value||0, margin:+$("#evmargin").value||1, pit:+$("#evpit").value||60, order:$("#evorder").value.split(",").map(s=>s.trim()).filter(Boolean)}; renderEvents(); };
   for (const id of ["evhours","evtank","evmargin","evpit","evorder"]){ const el=$("#"+id); if (el) el.onchange=opt; }
-  const avs=$("#evavsave"); if (avs && active) avs.onclick=async()=>{ if (!me){ alert("Set your name first: Settings → Learning → Team folder."); return; } await window.se.eventReply(active.id, me, "", {stints:$("#evavst").value, max:+$("#evavmax").value||0}); renderEvents(); };
+  const avs=$("#evavsave"); if (avs && active) avs.onclick=async()=>{ if (!me){ alert("Set your name first: Settings → Learning → Team."); return; } await window.se.eventReply(active.id, me, "", {stints:$("#evavst").value, max:+$("#evavmax").value||0}); renderEvents(); };
   const sv=$("#evsave"); if (sv && active) sv.onclick=async()=>{ const D=await evData(active), RR=replies[active.id]||[]; await evSavePlan(active, evPlan(active, D, Object.assign({hours:active.hours, inDrivers:RR.filter(r=>r.reply==="in").map(r=>r.name)}, EV_OPT))); const m=$("#evmsg"); if (m) m.textContent="Saved: plan.csv and fuel-map.csv in the event folder (open them with Google Sheets)."; };
   const op=$("#evopen"); if (op && active) op.onclick=()=>window.se.eventOpen(active.id);
   const kp=$("#evkeep"); if (kp && active) kp.onclick=async()=>{ if (!confirm("Delete this event's lap traces for everyone? The plan sheets and stint summaries stay.")) return; await window.se.eventRemove(active.id, "laps"); renderEvents(); };
@@ -3308,7 +3307,7 @@ function render(){
   out.innerHTML = head + body; try { infoize(out); } catch(e){ console.error("infoize", e); }
   if (view==="balance") drawMap($("#map"),run,A);
   if (view==="balance" || view==="home") wireBalanceFeel(run);
-  { const ts=$("#teamshare"); if (ts) ts.onclick=async()=>{ ts.textContent="Sharing…"; const f=await teamShare(run, A, true); ts.textContent=f?"Shared ✓":"Couldn't share (set the team folder under Learning)"; }; }
+  { const ts=$("#teamshare"); if (ts) ts.onclick=async()=>{ ts.textContent="Sharing…"; const f=await teamShare(run, A, true); ts.textContent=f?"Shared ✓":"Couldn't share (join or start a team: Settings → Learning → Team)"; }; }
   { const es=$("#endupit"); if (es) es.onchange=()=>{ RACE.pitLoss=+es.value||60; PREFS.set("race", RACE); rerender(); }; }
   document.querySelectorAll(".mrange").forEach(s=>s.onchange=()=>{ const R=modelRange(); R[s.dataset.k]=s.value; try { PREFS.set("modelRange", R); } catch(e){}
     runs.forEach(r=>{ if (r.A) r.A.tw=null; }); rerender(); });   // the measured tyre window follows the range too
@@ -3332,7 +3331,7 @@ function wireProg(run){
   // when this stint began (a live stint is stored when it ends, so take its length off), so the stint itself counts
   const tpFrom=()=>{ const L=run.learnedId&&LEARN&&LEARN[run.learnedId]; const d=L&&L.date ? L.date : runDate(run)-(run.live&&run.n&&run.tick?run.n/run.tick*1000:0); return Math.min(d, runDate(run))-120e3; };
   document.querySelectorAll(".tpkind").forEach(b=>b.onclick=()=>{ TP_KIND=b.dataset.k; TP_SHOW=null; rerender(); });
-  { const c=$("#trshare"), m=()=>$("#trmsg"), say=r=>{ const e=m(); if (e) e.textContent = r==="ok"?"Shared.":r==="same"?"Already up to date.":r==="nofolder"?"Set the team folder first (Settings → Learning).":r==="fail"?"Couldn't write to the team folder.":""; };
+  { const c=$("#trshare"), m=()=>$("#trmsg"), say=r=>{ const e=m(); if (e) e.textContent = r==="ok"?"Shared.":r==="same"?"Already up to date.":r==="nofolder"?"Join or start a team first (Settings → Learning → Team).":r==="fail"?"Couldn't write to the team folder.":""; };
     if (c) c.onchange=async()=>{ if (c.checked && !confirm("Share your test programme results for this car, anonymously, so they can go into Setup Engineer updates for everyone?\n\nShared: the settings you tested and what they did to the car.\nNever shared: your name, account, laps, telemetry or anything else.")){ c.checked=false; return; } PREFS.set("shareTests", c.checked); if (c.checked) say(await trShare(run,true)); rerender(); };
     const x=$("#trexport"); if (x) x.onclick=()=>trExport(run);
     const nw=$("#trnow"); if (nw) nw.onclick=async()=>say(await trShare(run,true));
@@ -6354,16 +6353,7 @@ async function learnSettings(){
     <p style="margin:0 0 6px"><button class="ghost" data-open="dir" style="padding:2px 10px">Open data folder</button>${window.se.dataExport?` <button id="dataexport" style="padding:2px 10px">Export data for analysis…</button> <span class="muted" style="font-size:12px" id="dataexportmsg"></span>`:""} <button class="ghost" data-open="csv" style="padding:2px 10px">Open CSV folder</button> <button class="ghost" data-open="reports" style="padding:2px 10px">Open reports</button>
       ${PA?` · Open reports with <select id="pdfapp">${PA.apps.map(a=>`<option value="${a.id}" ${a.id===PA.current?"selected":""}>${esc(a.name)}</option>`).join("")}<option value="pick">Other program…</option></select>`:""}</p>`
     :`<p style="margin:0 0 6px">Every stint is saved to <code>${esc(I.file)}</code> (${mb}, ${I.total} stints). <button class="ghost" id="learndir" style="padding:2px 10px">Change folder / drive</button></p>`}
-    ${await teamServerHTML()}${window.se.teamGet && !TEAM.cloud?`<details ${TEAM.dir?"open":""} style="margin:4px 0 6px"><summary class="muted" style="cursor:pointer;font-size:13px">${TEAM.dir?"Your team uses a shared Google Drive folder":"Or share through a Google Drive folder (the old way)"}</summary>`:""}
-    ${window.se.teamGet && !TEAM.cloud?await (async()=>{ await teamLoadCfg(); return `<p style="margin:8px 0 4px"><b>Team folder</b> <span class="muted" style="font-size:12px">share laps with teammates through a shared Google Drive folder (install Google Drive for desktop, share one folder with your teammate, pick it here on both PCs)</span></p>
-      <p style="margin:0 0 6px">${TEAM.dir?`<code>${esc(TEAM.dir)}</code>`:'<span class="muted">not set</span>'} <button class="ghost" id="teamdir" style="padding:2px 10px">${TEAM.dir?"Change":"Choose"} folder</button> ${TEAM.dir?`<button class="ghost" id="teamopen" style="padding:2px 10px">Open</button>`:""}
-       · Your name <input id="teamname" value="${esc(TEAM.driver||"")}" placeholder="your iRacing name" style="width:150px;padding:2px 6px"> · <label><input type="checkbox" id="teamauto" ${TEAM.auto?"checked":""}> share my best lap after every stint</label></p>
-      ${TEAM.dir ? await (async()=>{ const I=(window.se.teamInfo && await window.se.teamInfo())||{}; return `<p style="margin:0 0 6px"><b>Team key</b> <span class="muted" style="font-size:12px">the team folder's Google Drive link, which you send to teammates. Get it once: in Google Drive, right-click the team folder → <b>Share</b> → General access: <b>Anyone with the link</b>, role <b>Editor</b> (then nobody has to request access) → <b>Copy link</b>, and paste it here. Saved in the team folder. Anyone with the key can open the folder, so send it only to your team.</span><br>
-        <input id="teamlink" value="${esc(I.link||"")}" placeholder="https://drive.google.com/drive/folders/…" style="width:380px;padding:2px 6px"> <button class="ghost" id="teamlinksave" style="padding:2px 10px">Save</button> <button id="teaminvite" style="padding:2px 10px" ${I.link?"":"disabled"}>Copy the invite (with the key) for Discord</button>${I.key?`<br><span style="font-size:13px">Team key: <code>${esc(I.key)}</code></span>`:""} <span id="teamlinkmsg" class="muted" style="font-size:12px"></span></p>`; })()
-      : `<p style="margin:0 0 6px"><b>Start a team</b> <span class="muted" style="font-size:12px">you run it: the app makes the team folder in your Google Drive, then you get the key to send</span><br><button id="teamcreate" style="padding:2px 12px">Create the team folder</button> <span class="muted" style="font-size:12px">pick your Google Drive (e.g. <code>G:\\My Drive</code>); it makes <i>Setup Engineer team</i> in it</span></p>
-        <p style="margin:0 0 6px"><b>Join a team</b> <span class="muted" style="font-size:12px">someone sent you a team key (a Google Drive link): paste it here</span><br>
-        <input id="teamjoin" placeholder="SE1-… (the team key)" style="width:330px;padding:2px 6px"> <button id="teamjoingo" style="padding:2px 12px">Join</button> <span id="teamjoinmsg" style="font-size:13px"></span>
-        <br><span class="muted" style="font-size:12px">Needs Google Drive for desktop, signed in. The first time, your browser opens the team folder: click the <b>▾</b> next to the folder's name at the top → <b>Organise → Add shortcut</b> → <b>My Drive</b> → <b>Add</b>. The app then finds the folder by itself once Google Drive has synced it, and you're in.</span></p>`}`; })():""}${window.se.teamGet && !TEAM.cloud?"</details>":""}
+    ${await teamServerHTML()}
     ${window.se.dataCsv?`<p style="margin:0 0 6px"><label><input type="checkbox" id="csvon" ${await window.se.dataCsv()?"checked":""}> Also keep a CSV copy per car and track (for Excel)</label> <span class="muted" style="font-size:12px">Everything is in the database either way; the CSV is only a copy.</span></p>`:""}
     ${(HH=>HH.length?`<p style="margin:8px 0 4px"><b>Historic</b> <span class="muted" style="font-size:12px">kept, never learned from (older iRacing builds)</span></p>
       <div class="tablewrap"><table style="font-size:12px"><tr><th>Car</th><th>Track</th><th>Stints</th><th>Moved</th><th></th></tr>${HH.map(x=>`<tr><td>${esc(x.carName||x.car)}</td><td>${esc(x.trackName||x.track)}</td><td>${x.n}</td><td>${x.moved?new Date(x.moved).toLocaleDateString():""}</td><td><button class="ghost histback" data-car="${esc(x.car)}" data-track="${esc(String(x.track))}" style="padding:1px 8px">Restore</button></td></tr>`).join("")}</table></div>`:"")(window.se.learnHistInfo?await window.se.learnHistInfo():[])}
@@ -7227,6 +7217,9 @@ async function teamServerHTML(){
     return `<p style="margin:8px 0 4px"><b>Team</b> <span class="muted" style="font-size:12px">laps, stints and team events shared through the Setup Engineer team server</span></p>
       <p style="margin:0 0 6px"><b>${esc(TEAM.cloud.name)}</b> · code <code style="user-select:all">${esc(TEAM.cloud.code)}</code> <button id="tcinvite" style="padding:2px 10px">Copy the invite for Discord</button> <button class="ghost" id="tcleave" style="padding:2px 10px">Leave the team</button>
         ${I.offline?`<span class="warn" style="font-size:12px">Can't reach the team server right now (${esc(I.offline)}). Your laps are shared when it's back.</span>`:Number.isFinite(I.files)?`<span class="muted" style="font-size:12px">${I.files} file${I.files===1?"":"s"} shared, ${mb(I.bytes||0)}</span>`:""} <span id="tcmsg" class="muted" style="font-size:12px"></span></p>
+      ${I.copy && !I.copy.finished ? `<p style="margin:0 0 6px;font-size:13px">Copying your old team folder's laps and events to the team: ${I.copy.done} of ${I.copy.total}…</p>`
+        : I.copy && I.copy.finished ? `<p class="muted" style="margin:0 0 6px;font-size:12px">Copied ${I.copy.total-I.copy.failed} of ${I.copy.total} files from the old team folder.${I.copy.failed?` <button class="ghost" id="tccopy" style="padding:1px 8px">Try the rest again</button>`:""}</p>`
+        : I.oldFolder ? `<p style="margin:0 0 6px;font-size:13px">Your old Google Drive team folder (<code>${esc(I.oldFolder)}</code>) has laps that aren't in the team yet. <button class="ghost" id="tccopy" style="padding:1px 8px">Copy them over</button></p>` : ""}
       ${nameRow}
       <p class="muted" style="font-size:12px;margin:0 0 6px">Anyone with the code can see and add to the team's laps, so send it only to your team. Your .ibt files never leave your PC: only the shared laps, stint summaries and team events go to the server.</p>`; }
   return `<p style="margin:8px 0 4px"><b>Team</b> <span class="muted" style="font-size:12px">share laps, stints and team events with teammates. One of you starts a team and sends the code; the others type it in. No Google Drive needed.</span></p>
@@ -7237,7 +7230,9 @@ function teamServerBind(){
   const msg=t=>{ const m=$("#tcmsg"); if (m) m.innerHTML=t; };
   const done=async()=>{ TEAMREF={}; await teamLoadCfg(); teamHi(); await learnSettings(); const m=$("#tcmsg"); if (m) m.innerHTML='<span class="ok">You\'re in the team.</span>'; };
   const j=$("#tcjoingo"); if (j) j.onclick=async()=>{ msg("Joining…"); const r=await window.se.teamCloudJoin(($("#tcjoin")||{}).value||""); if (!r || r.error){ msg(`<span class="warn">${esc((r&&r.error)||"Couldn't join.")}</span>`); return; } await done(); };
-  const c=$("#tccreate"); if (c) c.onclick=async()=>{ msg("Creating…"); const nm=(($("#tcname")||{}).value||"").trim(); const r=await window.se.teamCloudCreate(nm, TEAM.driver||""); if (!r || r.error){ msg(`<span class="warn">Couldn't create the team: ${esc((r&&r.error)||"")}</span>`); return; } await done(); };
+  const c=$("#tccreate"); if (c) c.onclick=async()=>{ msg("Creating…"); const nm=(($("#tcname")||{}).value||"").trim(); const r=await window.se.teamCloudCreate(nm, TEAM.driver||""); if (!r || r.error){ msg(`<span class="warn">Couldn't create the team: ${esc((r&&r.error)||"")}</span>`); return; } await done();
+    if (r.copying){ const tick=async()=>{ const I=(await window.se.teamInfo())||{}; await learnSettings(); if (I.copy && !I.copy.finished) setTimeout(tick, 3000); }; setTimeout(tick, 1500); } };
+  const cp=$("#tccopy"); if (cp) cp.onclick=async()=>{ const r=await window.se.teamCloudCopyOld(); if (r && r.error){ msg(`<span class="warn">${esc(r.error)}</span>`); return; } msg("Copying…"); const tick=async()=>{ await learnSettings(); const I=(await window.se.teamInfo())||{}; if (I.copy && !I.copy.finished) setTimeout(tick, 3000); }; setTimeout(tick, 1500); };
   const l=$("#tcleave"); if (l) l.onclick=async()=>{ if (!confirm("Leave the team? Your own data stays on your PC, and you can join again with the code.")) return; await window.se.teamCloudLeave(); TEAMREF={}; await teamLoadCfg(); await learnSettings(); };
   const iv=$("#tcinvite"); if (iv) iv.onclick=async()=>{ if (!TEAM.cloud) return;
     const txt=`Join my Setup Engineer team 🏁
@@ -7281,7 +7276,7 @@ async function teamShare(run, A, manual, driver){
     const rel=`laps/${fileSafe(run.carPath)}/${fileSafe(learnTrackOf(run))}/${fileSafe(who)} ${when} ${l.time.toFixed(3)}.json.gz`;
     try { const f=await window.se.teamWrite(rel, await gz(JSON.stringify(obj))); if (!first) first=f; } catch(e){} }
   run.teamShared=first;
-  if (manual && first) $("#status").textContent=`Shared ${laps.length} lap${laps.length>1?"s":""} to the team folder (best ${fmtTime(A.best.time)})`;
+  if (manual && first) $("#status").textContent=`Shared ${laps.length} lap${laps.length>1?"s":""} to the team (best ${fmtTime(A.best.time)})`;
   return first;
 }
 // push: a long run's summary for endurance only (pace, lap-time drop, fuel, lift and coast, tyre wear, tank, setup): never learned by anyone's setup model
@@ -7389,7 +7384,7 @@ function teamEnduHTML(run, A){
   const trk=learnTrackOf(run), mine=liftCoastOf(run, A), secs=cornerSections(run, A);
   const T=TEAMSTINTS.filter(r=>r.track===trk && r.car===run.carPath && r.laps>=MIN_LAPS);
   const tn=p=>{ let k=-1, bd=0.02; secs.forEach((s,i)=>{ const d=Math.abs(s.b[0]-p); if (d<bd){ bd=d; k=i; } }); return k>=0?`T${k+1}`:null; };
-  if (!T.length) return `<section><h2>Lift and coast · tyre wear vs your teammates</h2><p class="muted">No teammate long runs (${MIN_LAPS}+ clean laps) in this car at this track in the team folder yet. Each of you shares them automatically after a stint; a teammate's .ibt dropped in the team folder works too.</p></section>`;
+  if (!T.length) return `<section><h2>Lift and coast · tyre wear vs your teammates</h2><p class="muted">No teammate long runs (${MIN_LAPS}+ clean laps) in this car at this track in the team yet. Each of you shares them automatically after a stint.</p></section>`;
   // one line per teammate: their longest recent run here
   const by={}; for (const r of T) (by[r.driver]=by[r.driver]||[]).push(r);
   const mineRec=(()=>{ const L=Object.values(LEARN||{}).filter(r=>r.car===run.carPath && r.track===trk && r.laps>=MIN_LAPS && r.date>=LEARN_CUTOFF); return L.length ? L.reduce((a,b)=>b.laps>a.laps||(b.laps===a.laps&&b.date>a.date)?b:a) : null; })();
@@ -7407,7 +7402,7 @@ function teamEnduHTML(run, A){
       if (d>0.3) t.push(`${w} lifts ${Math.round(y.liftM-x.z.liftM)} m earlier and coasts ${d.toFixed(1)} s longer${Number.isFinite(FPS)?` (≈${(d*FPS).toFixed(3)} L a lap)`:""}`);
       else if (d<-0.3) t.push(`you coast ${(-d).toFixed(1)} s longer than ${w}`); });
     return t.join("; "); };
-  return `<section><h2>Lift and coast · tyre wear vs your teammates <small>your stint against each teammate's longest run here (${MIN_LAPS}+ clean laps), from the team folder</small></h2>
+  return `<section><h2>Lift and coast · tyre wear vs your teammates <small>your stint against each teammate's longest run here (${MIN_LAPS}+ clean laps), from the team</small></h2>
    <div class="tablewrap"><table><tr><th>Driver</th><th>Run</th><th>Typical lap</th><th>Lap time drop</th><th>Fuel / lap</th><th>Coasting / lap</th><th>Tyre wear / lap F · R</th><th>Laps to 70% tread</th><th>Track</th></tr>
     ${rowsAll.map(r=>{ const wm=Math.max(r.wearF||0,r.wearR||0), life=wm>0?Math.floor(30/wm):NaN;
       return `<tr style="${r.me?"background:rgba(80,140,255,.10)":""}"><td><b>${esc(r.driver)}</b>${r.date&&!r.me?` <span class="muted">${new Date(r.date).toLocaleDateString()}</span>`:""}</td><td>${r.laps} laps${r.n>1?` <span class="muted">(${r.n} runs)</span>`:""}</td><td>${fmtTime(r.med)}</td>
@@ -7479,10 +7474,10 @@ function refLapHTML(run, A){
 }
 function teamCompareHTML(run, A){
   if (!window.se || !window.se.teamList) return "";
-  if (!TEAM.dir) return `<section><h2>vs your teammate</h2><p class="muted">Set a team folder (a shared Google Drive folder) under Learning, and your laps and your teammates' are shared automatically. Then GP compares you corner by corner.</p></section>`;
+  if (!TEAM.dir) return `<section><h2>vs your teammate</h2><p class="muted">Join or start a team (Settings → Learning → Team), and your laps and your teammates' are shared automatically. Then GP compares you corner by corner.</p></section>`;
   const T=TEAMREF[run.carPath+"|"+learnTrackOf(run)];
-  if (T===undefined){ ensureTeamRef(run); return `<section><h2>vs your teammate</h2><p class="muted">Looking in the team folder…</p></section>`; }
-  if (!T) return `<section><h2>vs your teammate</h2><p class="muted">No teammate laps in this car at this track in the team folder yet. Yours are shared from <code>${esc(TEAM.dir)}</code> after every stint.</p></section>`;
+  if (T===undefined){ ensureTeamRef(run); return `<section><h2>vs your teammate</h2><p class="muted">Looking for your teammates' laps…</p></section>`; }
+  if (!T) return `<section><h2>vs your teammate</h2><p class="muted">No teammate laps in this car at this track in the team yet. Yours are shared after every stint.</p></section>`;
   const R=T.run, RA=T.A, me=A.best, him=Object.assign({}, RA.best, {time:R.team.lapTime||RA.best.time}), who=esc(R.team.driver), gap=me.time-him.time;   // his official lap time (the 30 Hz copy reads a few hundredths off)
   const secs=cornerSections(run,A), rows=secs.map((s,i)=>({n:i+1, m:cornerOnLap(run,me,s), h:cornerOnLap(R,him,s)})).filter(x=>x.m&&x.h);
   const tip=x=>{ const t=[], dB=x.h.brk-x.m.brk, dV=x.h.vmin-x.m.vmin, dP=x.m.pick-x.h.pick;
@@ -7495,10 +7490,10 @@ function teamCompareHTML(run, A){
     if (dP>5) t.push(`he's back on the throttle ${Math.round(dP)} m earlier`); else if (dP<-5) t.push(`you're on the throttle ${Math.round(-dP)} m earlier`);
     return t.join(", "); };
   const V=lapVsParts(run, A, me, R, RA, him, R.team.driver, "him", tip);
-  return `<section><h2>vs ${who} <small>his fastest lap here in the team folder (${esc(R.team.date)}), against your best lap</small></h2>
+  return `<section><h2>vs ${who} <small>his fastest lap here in the team (${esc(R.team.date)}), against your best lap</small></h2>
    <div class="grid" style="margin-bottom:8px"><div class="stat"><div class="k">Your best</div><div class="v sm">${fmtTime(me.time)}</div></div><div class="stat"><div class="k">${who}</div><div class="v sm">${fmtTime(him.time)}</div></div>
     <div class="stat"><div class="k">Gap</div><div class="v sm" style="color:${gap>0?"var(--bad)":"var(--good)"}">${gap>0?"+":"−"}${Math.abs(gap).toFixed(3)} s</div><div class="s">${gap>0?"you're slower":"you're faster"}</div></div>
-    <div class="stat"><div class="k">Laps from ${who}</div><div class="v sm">${T.list.length}</div><div class="s">in the team folder</div></div></div>
+    <div class="stat"><div class="k">Laps from ${who}</div><div class="v sm">${T.list.length}</div><div class="s">shared in the team</div></div></div>
    ${V.charts}${V.table}
    <p style="margin:8px 0 0"><b>His setup vs yours:</b> ${V.diff.length?esc(V.diff.map(c=>c.txt.replace(/ → /," (you) → ")+" (him)").join("; ")):"the same setup"}.</p>
    <p class="muted" style="font-size:12px">Distances are along the lap from the start/finish line. Brake point = first touch of the brake; throttle back on = first 20% after the apex. Different setups change where each of you can brake and get on the power, so check the setup line before copying a brake point.</p>
@@ -8203,9 +8198,9 @@ function trShareHTML(run){
   return `<details class="sugg" style="margin:0 0 10px"${on?"":" open"}><summary><b>Share these test results with every Setup Engineer user</b> <span class="muted" style="font-size:12px">${on?`on${at?` · last shared ${new Date(at).toLocaleString([], {day:"2-digit", month:"short", hour:"2-digit", minute:"2-digit"})}`:""}`:"off"} · ${n} tested step${n===1?"":"s"} for this car</span></summary>
     <p style="margin:6px 0;font-size:13px">Your test programme results can go into the app's car knowledge, built into every update, so everyone's app knows what each setting does on the ${esc(run.carName)}.</p>
     <p style="margin:4px 0;font-size:13px"><b>What's shared:</b> the car and track, each setting you tested with its value before and after, and what it did: lap time, balance (entry, mid, exit, slow, fast), ride height at speed, bump-rubber contact, downforce balance, tyre temperatures and slides, against the stints it was tested from. <b>Never shared:</b> your name, iRacing ID or account, your laps or telemetry, your other stints, or anything else in your database. You show up only as an anonymous tester number (${esc(trAnon())}).</p>
-    <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="trshare" ${on?"checked":""}> Share my test results (anonymous) through the team folder${TEAM.dir?"":` <span class="warn" style="font-size:12px">(set the team folder first: Settings → Learning → Team folder)</span>`}</label>
+    <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="trshare" ${on?"checked":""}> Share my test results (anonymous) through the team${TEAM.dir?"":` <span class="warn" style="font-size:12px">(set the team folder first: Settings → Learning → Team folder)</span>`}</label>
     <div class="row" style="gap:8px;margin-top:4px"><button class="ghost" id="trexport" style="padding:3px 12px">Export my test results as a file</button>${on&&TEAM.dir?`<button class="ghost" id="trnow" style="padding:3px 12px">Share now</button>`:""}<span id="trmsg" class="muted" style="font-size:12px;align-self:center"></span></div>
-    <p class="muted" style="font-size:12px;margin:6px 0 0">Switch it off any time: nothing more is sent, and the file already in the team folder can be deleted by you or the maintainer. Results only go into an update once the maintainer builds the car knowledge for a release.</p></details>`; }
+    <p class="muted" style="font-size:12px;margin:6px 0 0">Switch it off any time: nothing more is sent, and the file already shared can be deleted by you or the maintainer. Results only go into an update once the maintainer builds the car knowledge for a release.</p></details>`; }
 // what the test team found, shipped with the app (knowledge/<car>.json), shown on the Test programme tab
 const KNOW={};
 async function knowLoad(car){ if (KNOW[car]!==undefined) return KNOW[car]; KNOW[car]=null;
@@ -8788,7 +8783,7 @@ function strategyHTML(run, A, S){
    <div class="tablewrap"><table><tr><th>Plan</th><th>Stint</th><th>Fuel save</th><th>Tyres</th><th>Laps</th><th>vs best</th></tr>
     ${list.map(p=>`<tr style="${p===best?"font-weight:700;background:rgba(80,140,255,.10)":""}"><td>${p.stops} stop${p.stops===1?"":"s"}${p===best?' <span class="tag">best</span>':""}</td><td>${p.stint} laps</td>
       <td>${p.save>0?`${p.save.toFixed(2)} L/lap <span class="muted">(+${p.cost.toFixed(2)} s/lap)</span>`:"none"}</td><td>${p.stops===0?"no change":p.every===1?"new every stop":"every 2nd stop (double stint)"}</td><td>${p.laps} <span class="muted">(${p.frac.toFixed(1)})</span></td><td>${p===best?"–":Math.abs(p.frac-best.frac)<0.05?"same":`${(p.frac-best.frac).toFixed(1)} laps`}</td></tr>`).join("")}</table></div>
-   ${D.length>1?`<h3 style="margin:10px 0 4px">By driver <small class="muted">each one's best long run here (team folder), driving the whole race</small></h3><div class="tablewrap"><table><tr><th>Driver</th><th>Typical lap</th><th>Fuel / lap</th><th>Best plan</th><th>Laps</th></tr>
+   ${D.length>1?`<h3 style="margin:10px 0 4px">By driver <small class="muted">each one's best long run here (from the team), driving the whole race</small></h3><div class="tablewrap"><table><tr><th>Driver</th><th>Typical lap</th><th>Fuel / lap</th><th>Best plan</th><th>Laps</th></tr>
     ${D.map(d=>`<tr><td><b>${esc(d.driver)}</b></td><td>${fmtTime(d.med)}${d.sd?` <span class="muted">±${d.sd.toFixed(2)}</span>`:""}</td><td>${fmt(d.fuel,2)} L</td><td>${d.plan?`${d.plan.stops} stops, ${d.plan.save>0?d.plan.save.toFixed(2)+" L/lap save":"no save"}`:"–"}</td><td>${fmt(d.laps,0)}</td></tr>`).join("")}</table></div>
     <p class="muted" style="font-size:12px">Put the fastest, most consistent driver (smallest ±) in the longest stints and the stints that decide the race; someone who saves fuel more cheaply is worth the stints where the plan needs saving.</p>`:""}
    <p class="muted" style="font-size:12px">Each lap = typical pace + fuel weight (${X.k.toFixed(3)} s per litre, ${X.kMeasured?"measured":"estimated"}) + tyre age (${X.tyre.toFixed(3)} s per lap on the tyres) + the lift-and-coast cost from the planner when a stint needs fuel saving. ${Number.isFinite(X.life)?`The tyres last about ${X.life} laps to 70% tread, which decides whether a double stint is possible.`:"Tyre wear isn't measured yet (a run that pits shows it), so double stints are allowed."} Traffic, safety cars and a fuel-save stint driven better or worse than planned all move it, so check the laps after the first stint.</p></section>`;
