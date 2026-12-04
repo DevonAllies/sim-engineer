@@ -348,6 +348,7 @@ const teamHandle = (name, fn) => ipcMain.handle(name, (e, ...a) => (TC.on() && T
 ipcMain.handle('team:cloudCreate', async (_e, name, owner) => { try { return await TC.create(name, owner); } catch (e) { return { error: String(e.message || e) }; } });
 ipcMain.handle('team:cloudJoin', (_e, code) => TC.join(code));
 ipcMain.handle('team:cloudLeave', () => TC.leave());
+ipcMain.handle('team:cloudUse', (_e, code) => TC.use(code));
 ipcMain.handle('team:cloudCopyOld', () => TC.copyOld());
 const safeRel = (rel) => { const p = path.normalize(String(rel || '')).replace(/^([\\/])+/, ''); if (!p || p.includes('..') || path.isAbsolute(p)) throw new Error('bad path'); return p; };
 teamHandle('team:get', () => ({ dir: teamDir(), driver: cfg.settings.teamDriver || '', auto: cfg.settings.teamAuto !== false, eventDir: eventDir() }));

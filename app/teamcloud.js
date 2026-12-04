@@ -10,9 +10,21 @@ module.exports = function teamCloud({ cfg, saveCfg, app, dataDir }) {
   const S = () => cfg.settings;
   // the code is also kept next to your database (DocumentsSetup Engineer), so the team survives even if the settings file can't be saved
   const mirror = () => path.join(dataDir(), 'team-server.json');
-  const remember = () => { try { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(mirror(), JSON.stringify({ code: S().teamCode || '', name: S().teamName || '', server: S().teamServer || '', driver: S().teamDriver || '' }, null, 1)); } catch (e) {} };
-  if (!S().teamCode) { try { const m = JSON.parse(fs.readFileSync(mirror(), 'utf8')); if (m && m.code) { S().teamCode = m.code; S().teamName = m.name || ''; if (m.server) S().teamServer = m.server; } if (m && m.driver && !S().teamDriver) S().teamDriver = m.driver; } catch (e) {} }
-  else { try { const m = JSON.parse(fs.readFileSync(mirror(), 'utf8')); if (m && m.driver && !S().teamDriver) S().teamDriver = m.driver; } catch (e) {} }
+  const remember = () => { try { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(mirror(), JSON.stringify({ code: S().teamCode || '', name: S().teamName || '', server: S().teamServer || '', driver: S().teamDriver || '', teams: S().teams || [] }, null, 1)); } catch (e) {} };
+  { let m = null; try { m = JSON.parse(fs.readFileSync(mirror(), 'utf8')); } catch (e) {}
+    if (m) { if (!S().teamCode && m.code) { S().teamCode = m.code; S().teamName = m.name || ''; if (m.server) S().teamServer = m.server; }
+      if (m.driver && !S().teamDriver) S().teamDriver = m.driver;
+      if (Array.isArray(m.teams) && !(S().teams || []).length) S().teams = m.teams; } }
+  // every team you're in ({code, name}); one of them is the current team (teamCode), the one your laps go to
+  const teams = () => { if (!Array.isArray(S().teams)) S().teams = []; const T = S().teams;
+    if (S().teamCode && !T.some(t => t.code === S().teamCode)) T.unshift({ code: S().teamCode, name: S().teamName || 'Team' });
+    return T; };
+  const addTeam = (code, nm) => { const T = teams(), t = T.find(x => x.code === code); if (t) t.name = nm || t.name; else T.push({ code, name: nm || 'Team' }); };
+  // switch the current team; each team remembers its own current event
+  const use = (code) => { const T = teams(), t = T.find(x => x.code === code); if (!t) return false;
+    const ev = S().teamEvActive || (S().teamEvActive = {}); if (S().teamCode) ev[S().teamCode] = S().eventActive || '';
+    S().teamCode = t.code; S().teamName = t.name; S().eventActive = ev[t.code] || ''; saveCfg(); remember(); return true; };
+  teams();
   const on = () => !!S().teamCode;
   const server = () => String(S().teamServer || DEFAULT_SERVER).replace(/\/+$/, '');
   const name = () => S().teamName || 'Team';
@@ -48,7 +60,7 @@ module.exports = function teamCloud({ cfg, saveCfg, app, dataDir }) {
   const evJsonCache = {};
 
   const calls = {
-    'team:get': () => ({ dir: `team server · ${name()}`, cloud: { name: name(), code: S().teamCode, server: server() }, driver: S().teamDriver || '', auto: S().teamAuto !== false, eventDir: evActive() ? '@cloud' : '' }),
+    'team:get': () => ({ dir: `team server · ${name()}`, cloud: { name: name(), code: S().teamCode, server: server() }, teams: teams().map(t => ({ code: t.code, name: t.name })), driver: S().teamDriver || '', auto: S().teamAuto !== false, eventDir: evActive() ? '@cloud' : '' }),
     'team:write': (rel, bytes) => put(keyOf(rel), bytes, false),
     'team:list': async (sub, ext) => {
       if (ext && ext.toLowerCase() === '.ibt') return [];          // raw recordings are too big for the server: laps are shared instead
@@ -121,7 +133,7 @@ module.exports = function teamCloud({ cfg, saveCfg, app, dataDir }) {
   async function create(teamName, owner) {
     const r = await fetch(server() + '/v1/create', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: String(teamName || '').slice(0, 60) }), signal: AbortSignal.timeout(20000) });
     if (!r.ok) throw new Error('the team server said ' + r.status);
-    const o = await r.json(); S().teamCode = o.code; S().teamName = o.name; saveCfg(); remember();
+    const o = await r.json(); addTeam(o.code, o.name); use(o.code);
     await putJson('team.json', { owner: String(owner || ''), created: Date.now(), name: o.name });
     // the old Google Drive team's laps come along (in the background)
     const old = oldFolder(); dropFolder(); const copying = !!(old && fs.existsSync(old)); if (copying) migrate(old).catch(() => {});
@@ -133,12 +145,16 @@ module.exports = function teamCloud({ cfg, saveCfg, app, dataDir }) {
     if (code.startsWith('SE')) code = code.slice(2);
     if (code.length !== 12) return { error: 'A team code looks like SE-XXXX-XXXX-XXXX.' };
     code = `SE-${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8, 12)}`;
-    try { const t = await (await call('GET', '/v1/team', null, null, code)).json(); S().teamCode = code; S().teamName = t.name; dropFolder(); saveCfg(); remember(); return { name: t.name, code }; }
+    try { const t = await (await call('GET', '/v1/team', null, null, code)).json(); addTeam(code, t.name); dropFolder(); use(code); return { name: t.name, code }; }
     catch (e) { return { error: e.status === 404 ? 'No team with that code. Check it with whoever sent it.' : 'Couldn\'t reach the team server: ' + (e.message || e) }; }
   }
-  function leave() { S().teamCode = ''; S().teamName = ''; S().eventActive = ''; saveCfg(); remember(); try { fs.rmSync(cacheDir(), { recursive: true, force: true }); } catch (e) {} return true; }
+  // leave the current team; if you're in others, the next one becomes current
+  function leave() { const gone = S().teamCode; S().teams = teams().filter(t => t.code !== gone); if (S().teamEvActive) delete S().teamEvActive[gone];
+    S().teamCode = ''; S().teamName = ''; S().eventActive = '';
+    if (S().teams.length) use(S().teams[0].code); else { saveCfg(); remember(); try { fs.rmSync(cacheDir(), { recursive: true, force: true }); } catch (e) {} }
+    return true; }
   // copy the old folder now (if Google Drive wasn't running when the team was made)
   const copyOld = async () => { const d = oldFolder(); if (!d) return { error: 'Nothing to copy.' }; if (!fs.existsSync(d)) return { error: `The old folder (${d}) isn't there: start Google Drive for desktop and try again.` }; migrate(d).catch(() => {}); return { started: true }; };
   const migState = () => ({ copy: MIG, oldFolder: oldFolder() });
-  return { on, calls, create, join, leave, server, copyOld, migState, remember };
+  return { on, calls, create, join, leave, use, server, copyOld, migState, remember };
 };
