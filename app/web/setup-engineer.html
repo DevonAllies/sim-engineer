@@ -443,7 +443,7 @@ const $ = s => document.querySelector(s);
 
 // ---------- IBT parsing ----------
 const TYPES = {0:[1,"getUint8"],1:[1,"getUint8"],2:[4,"getInt32"],3:[4,"getUint32"],4:[4,"getFloat32"],5:[8,"getFloat64"]};
-const WANT = ["SessionTime","Lap","LapDistPct","LapDist","Speed","Throttle","Brake","SteeringWheelAngle","YawRate",
+const WANT = ["SessionTime","Lap","LapDistPct","LapDist","Speed","Throttle","ThrottleRaw","Brake","SteeringWheelAngle","YawRate",
  "LatAccel","LongAccel","Gear","RPM","OnPitRoad","IsOnTrack","PlayerTrackSurface","PlayerTrackSurfaceMaterial","BrakeABSactive","Lat","Lon",
  "LFrideHeight","RFrideHeight","LRrideHeight","RRrideHeight","CFSRrideHeight",
  "LFspeed","RFspeed","LRspeed","RRspeed","LFshockVel","RFshockVel","LRshockVel","RRshockVel",
@@ -6557,16 +6557,22 @@ function inCarHTML(run, A){
 const lin = (v, a, b) => !Number.isFinite(v) ? NaN : a<b ? Math.max(0,Math.min(1,(v-a)/(b-a))) : Math.max(0,Math.min(1,(a-v)/(a-b)));   // 0 at a, 1 at b
 const band = (v, z0, o0, o1, z1) => !Number.isFinite(v) ? NaN : v<=z0||v>=z1 ? 0 : v<o0 ? (v-z0)/(o0-z0) : v<=o1 ? 1 : (z1-v)/(z1-o1);
 const TECH_TIPS = {
-  tOn:   "Keep 10–30% brake on as you start turning, and bleed it off toward the apex: it loads the front tyres so the car bites.",
-  tOver: "Too much brake still on at turn-in: ease off as the steering goes in, or the front tyres are asked to brake and turn at once.",
+  tOn:   "Keep 10–20% brake on as you start turning, and bleed it off toward the apex: it loads the front tyres so the car bites.",
+  tOver: "Too much brake still on at turn-in: in a GT3 more than about 20% overloads the nose and it pushes. Ease off as the steering goes in.",
+  tApex: "Be down to a light trail by the apex, under about 10% (5% is plenty): more than that overloads the nose and the car pushes mid-corner.",
   tCarry:"Carry the last of the brake further into the corner instead of letting go right at turn-in.",
   tSmooth:"Release the brake in one smooth, steady movement: no re-pressing, and no dropping it all at once.",
-  tCtrl: "The car is on the edge on the brakes here (ABS, a slide or a push while turning): brake a touch earlier or release a little sooner.",
+  tCtrl: "The car slides or pushes on the brakes while turning: brake a touch earlier or release a little sooner.",
+  tAbs:  "ABS is still working after you turn in: release the top of the brake sooner so you're out of ABS before the steering goes on (ABS while braking straight is fine).",
+  tOvl:  "The pedals overlap: get fully off the throttle, then brake. Overlap softens the nose dive the front tyres need and heats them.",
+  tPlat: "Hold the brake flat after the peak in this slow corner: it sags straight away (a triangle instead of a rectangle), which is braking you had the grip for.",
+  iLock: "Don't add steering after the apex: the most lock belongs at the apex, then unwind. Needing more than 90° means the brakes didn't rotate the car.",
+  hHover:"The throttle hovers at part-throttle on the exit: the line is too tight. Go a little wider and press the throttle once, 0 to 100.",
   iHands:"One smooth steering input to the apex: fewer corrections means the tyres keep their grip.",
   iBal:  "The car pushes or slides as you turn in: a slightly slower entry or a smoother release lets it settle.",
   iPoint:"Turn in at the same point every lap: your fastest pass shows where.",
   iSpeed:"Carry more speed to the apex, like your fastest pass through here.",
-  hCoast:"You coast longer here than on your fastest pass: once the car is pointed, pick up the throttle sooner. A short coast to let the car rotate is fine.",
+  hCoast:"You coast longer here than on your fastest pass: on a push lap go straight from brake to throttle (a coast gap is for saving tyres or fuel, or the wet).",
   hLate: "Pick the throttle up sooner, around the apex: you wait too long after it.",
   hEarly:"You're on the throttle well before the apex: if the car pushes wide, wait a moment longer.",
   hProg: "Squeeze the throttle on progressively and keep it going: lifting again after you pick it up costs drive.",
@@ -6576,11 +6582,17 @@ const TECH_TIPS = {
 function techPass(p, B){
   const braked = p.peak>0.3 && Number.isFinite(p.trail);
   const T = braked ? {
-    tOn:   p.trail>0.45 ? 0.3 : band(p.trail, 0, 0.06, 0.35, 0.6),
+    // the GT3 book's numbers: start the trail from no more than 10–20 % at turn-in, be under 10 % by the apex
+    tOn:   p.trail>0.35 ? 0.3 : band(p.trail, 0, 0.06, 0.22, 0.4),
+    tApex: Number.isFinite(p.trailApex) ? (p.trailApex<=0.10 ? 1 : lin(p.trailApex, 0.25, 0.10)) : NaN,
     tCarry: Number.isFinite(p.relFrac) ? lin(p.relFrac, 0, 0.4) : NaN,
     tSmooth: Math.max(0, 1 - 0.4*p.reapply - (p.dump?0.6:0)),
-    tCtrl: 1 - (p.absTI>0.15?1/3:0) - (p.slideTI?1/3:0) - (p.usEntry>US_PUSH?1/3:0) } : null;
+    tCtrl: 1 - (p.slideTI?0.5:0) - (p.usEntry>US_PUSH?0.5:0),
+    tAbs: Number.isFinite(p.absTI) ? lin(p.absTI, 0.5, 0.05) : NaN,          // ABS after turn-in (ABS braking straight is fine)
+    tOvl: Number.isFinite(p.ovl) ? lin(p.ovl, 0.25, 0.04) : NaN,             // both pedals pressed
+    tPlat: Number.isFinite(p.sag) ? lin(p.sag, 0.7, 0.88) : NaN } : null;     // slow corners only: the held plateau after the peak
   const I = {
+    iLock: p.lockGrow ? (p.bigLock ? 0.2 : 0.4) : p.bigLock ? 0.6 : 1,
     iHands: p.corrE<=1 ? 1 : p.corrE===2 ? 0.6 : 0.2,   // one unwind before the apex is normal; a second reversal is a correction
     iBal: p.slideTI ? 0 : Number.isFinite(p.usTI) ? lin(p.usTI, US_PUSH_BAD, US_PUSH) : NaN,
     iPoint: Number.isFinite(p.ti-B.ti) ? lin(Math.abs(p.ti-B.ti), 25, 5) : NaN,
@@ -6592,10 +6604,11 @@ function techPass(p, B){
     hPick: Number.isFinite(p.pickRel) ? (p.pickRel>12 ? lin(p.pickRel, 45, 12) : p.pickRel<-30 ? 0.5 : 1) : NaN,
     hProg: p.lifts===0 ? 1 : p.lifts===1 ? 0.5 : 0,
     hTrac: p.exitSlide ? 0 : p.usPower>US_PUSH ? 0.5 : 1,
-    hLine: p.offT>=0.1 ? 0 : p.paintT>=0.3 ? 0.4 : 1 };   // stayed on the track (kerbs are fine)
+    hLine: p.offT>=0.1 ? 0 : p.paintT>=0.3 ? 0.4 : 1,     // stayed on the track (kerbs are fine)
+    hHover: Number.isFinite(p.hoverT) ? lin(p.hoverT, 1.0, 0.3) : NaN };   // part-throttle hovering on exit = the line is too tight
   return {T, I, H, pickRel:p.pickRel, trail:p.trail};
 }
-const W_T={tOn:35, tCarry:20, tSmooth:25, tCtrl:20}, W_I={iHands:30, iBal:30, iPoint:20, iSpeed:20}, W_H={hCoast:20, hPick:20, hProg:20, hTrac:20, hLine:20};
+const W_T={tOn:20, tApex:15, tCarry:10, tSmooth:15, tCtrl:10, tAbs:10, tOvl:10, tPlat:10}, W_I={iHands:25, iBal:25, iLock:20, iPoint:15, iSpeed:15}, W_H={hCoast:15, hPick:15, hProg:20, hTrac:15, hLine:15, hHover:20};
 function wScore(parts, W){ let s=0, w=0; for (const [k,wt] of Object.entries(W)){ const v=parts[k]; if (Number.isFinite(v)){ s+=v*wt; w+=wt; } } return w ? 100*s/w : NaN; }
 function techScores(run, A){
   if (A._tech!==undefined) return A._tech;
@@ -6609,7 +6622,7 @@ function techScores(run, A){
     const weakest=(p,W)=>Object.keys(W).filter(k=>Number.isFinite(p[k])).sort((a,b)=>p[a]-p[b])[0];
     const pick=[[sT,pT,W_T],[sI,pI,W_I],[sH,pH,W_H]].filter(([s,p])=>p && Number.isFinite(s)).sort((a,b)=>a[0]-b[0])[0];
     let tip=null; if (pick && pick[0]<80){ let k=weakest(pick[1],pick[2]);
-      if (k==="tOn") k = c.per.map(p=>p.trail).filter(Number.isFinite).reduce((a,b,_,x)=>a+b/x.length,0)>0.35 ? "tOver" : "tOn";
+      if (k==="tOn") k = c.per.map(p=>p.trail).filter(Number.isFinite).reduce((a,b,_,x)=>a+b/x.length,0)>0.22 ? "tOver" : "tOn";
       if (k==="hPick") k = (c.T.pick-c.B.pick>0 || median(c.per.map(p=>p.pickRel).filter(Number.isFinite))>12) ? "hLate" : "hEarly";
       tip=TECH_TIPS[k]; }
     return {n:c.n, at:c.at, laps:c.laps, loss:c.loss, trail:sT, turn:sI, thr:sH, pT, pI, pH, tip}; });
@@ -6632,15 +6645,15 @@ function techHTML(run, A){
   const worst=S.rows.filter(r=>r.tip).sort((a,b)=>Math.min(a.trail||99,a.turn,a.thr)-Math.min(b.trail||99,b.turn,b.thr)).slice(0,3);
   return `<section><h2>Technique scores <small>trail braking, turn-in and throttle, from ${S.laps} clean lap${S.laps===1?"":"s"}${P?` · compared with your stint of ${new Date(P.date).toLocaleString([], {day:"2-digit", month:"short", hour:"2-digit", minute:"2-digit"})}`:""}</small></h2>
     <div class="grid" style="margin-bottom:8px">
-      ${tile("Trail braking","trail","brake still on at turn-in, carried into the corner, released smoothly, car under control")}
-      ${tile("Turn-in","turn","one clean steering input, the car settled, same turn-in point, apex speed")}
-      ${tile("Throttle","thr","coasting no longer than your fastest pass, picked up around the apex, squeezed on without lifting, staying on the track, no slides on exit")}
+      ${tile("Trail braking","trail","no pedal overlap, a held plateau, 10–20% at turn-in down to under 10% at the apex, a smooth release, out of ABS before you turn")}
+      ${tile("Turn-in","turn","one clean steering input, the car settled, most lock at the apex and never after, same turn-in point, apex speed")}
+      ${tile("Throttle","thr","one press 0 to 100 with no hovering or lifting, picked up around the apex, little coasting, staying on the track, no slides on exit")}
     </div>
     ${worst.length?`<p class="summary" data-keep><b>Work on:</b> ${worst.map(r=>`<b>T${r.n}</b>: ${esc(r.tip)}`).join(" ")}</p>`:""}
     <div class="tablewrap"><table><tr><th>Corner</th><th>Trail braking</th><th>Turn-in</th><th>Throttle</th><th>Typical vs best</th><th>Work on</th></tr>
     ${S.rows.map(r=>`<tr><td>T${r.n}<div class="muted" style="font-size:11px">${fmt(r.at/1000,2)} km</div></td><td>${cell(r.trail)}</td><td>${cell(r.turn)}</td><td>${cell(r.thr)}</td>
       <td>${Number.isFinite(r.loss)?`${r.loss>=0?"+":"−"}${Math.abs(r.loss).toFixed(2)} s`:"–"}</td><td class="muted" style="font-size:12px">${r.tip?esc(r.tip):"✓"}</td></tr>`).join("")}</table></div>
-    ${infoBox("How the scores work", "Every clean pass through every corner is checked, then averaged. Trail braking (corners where you brake): is some brake (about 10–30%) still on when the steering goes in, is it carried toward the apex, is it released in one smooth movement without re-pressing or dumping it, and does the car stay in control (no ABS, slides or push while turning). Turn-in: one clean steering input with few corrections, the car settled (not pushing or sliding), turning in where your fastest pass did, and the apex speed of your fastest pass. Throttle: coasting no longer than on your fastest pass through that corner (a short coast to let a GT car rotate is fine), picked up around the apex, squeezed on without lifting, and staying on the track (kerbs are fine), and no slides or push on exit. 85+ is excellent, 70+ good, 55+ getting there. The comparison is with your previous stint here in this car.")}
+    ${infoBox("How the scores work", "Every clean pass through every corner is checked, then averaged. Trail braking (corners where you brake), with the GT3 numbers from The Science of GT3 Racing: off the throttle before the brake goes on (no overlap); in slow corners a held plateau after the peak (a rectangle, not a sagging triangle); about 10–20% still on when the steering goes in and under 10% by the apex (more overloads the nose and a GT3 pushes); carried toward the apex and released in one smooth movement without re-pressing or dumping it; out of ABS by the time you turn (ABS braking in a straight line is fine); no slide or push while turning. Turn-in: one clean steering input with few corrections, the car settled, the most lock at the apex and none added after it (needing more than 90° outside a hairpin means the brakes didn't rotate the car), turning in where your fastest pass did, and its apex speed. Throttle: one press from 0 to 100 (no hovering at part-throttle, which means the line is too tight, and no lifting), picked up around the apex, coasting no longer than on your fastest pass (on a push lap aim for none), staying on the track (kerbs are fine), and no slides or push on exit. 85+ is excellent, 70+ good, 55+ getting there. The comparison is with your previous stint here in this car.")}
   </section>`;
 }
 // ---------- GP · driver coach: your own driving, corner by corner, best lap vs your typical lap ----------
@@ -6685,13 +6698,23 @@ function coachCorners(run, A){
         let ext=sm(ti), dir=0; for (let j=ti+1;j<=apex;j++){ const a=sm(j);
         if (dir>=0 && a>ext){ ext=a; if (!dir) dir=1; } else if (dir<=0 && a<ext){ ext=a; if (!dir) dir=-1; }
         else if (dir && Math.abs(a-ext)>0.08){ corrE++; dir=-dir; ext=a; } } }
-      let lifts=0, tmax=0; if (pick>=0) for (let j=pick;j<=(full>=0?full:j3);j++){ const th=ch.Throttle[j]; if (th>tmax) tmax=th; else if (tmax-th>0.1){ lifts++; tmax=th; } }
+      let lifts=0, tmax=0; if (pick>=0) for (let j=pick;j<=(full>=0?full:j3);j++){ const th=(ch.ThrottleRaw||ch.Throttle)[j]; if (th>tmax) tmax=th; else if (tmax-th>0.1){ lifts++; tmax=th; } }
       const exitSlide = pick>=0 && A.events.some(e=>e.a>=pick && e.a<=j3);
+      // from the GT3 book: pedal overlap (throttle still on as the brake goes on), the brake left at the apex (under 10 % wanted),
+      // the plateau after the peak in a slow corner (a flat rectangle, not a sagging triangle), lock still growing after the apex,
+      // more than 90° of lock outside hairpins, and part-throttle hovering on exit (30–60 %: the line is too tight)
+      const thrPedal = ch.ThrottleRaw || ch.Throttle;   // the pedal itself: the Throttle channel includes the automatic blips on downshifts
+      let ovl=0; for (let j=j0;j<=apex;j++) if (ch.Brake[j]>0.05 && thrPedal[j]>0.05) ovl+=1/run.tick;
+      const trailApex = ch.Brake[apex];
+      let sag=NaN; if (ch.Brake[pkJ]>0.55 && ch.Speed[apex]*3.6<125){ const jEnd=Math.min((ti>=0?ti:apex), pkJ+Math.round(run.tick*0.6)); let s=0,n=0; for (let j=pkJ;j<=jEnd;j++){ s+=ch.Brake[j]; n++; } if (n>=Math.round(run.tick*0.25)) sag = s/n/ch.Brake[pkJ]; }
+      let stPre=0, stPost=0; for (let j=(ti>=0?ti:j0);j<=apex;j++) stPre=Math.max(stPre,Math.abs(ch.SteeringWheelAngle[j])); for (let j=apex;j<=(full>=0?full:j3);j++) stPost=Math.max(stPost,Math.abs(ch.SteeringWheelAngle[j]));
+      const lockGrow = stPost-stPre > 0.06, bigLock = Math.max(stPre,stPost) > Math.PI/2 && ch.Speed[apex]*3.6 > 75;
+      let hoverT=0; if (pick>=0) for (let j=pick;j<=(full>=0?full:j3);j++){ const th=ch.Throttle[j]; if (th>0.3 && th<0.6) hoverT+=1/run.tick; }
       let offT=0, paintT=0; { const M=ch.PlayerTrackSurfaceMaterial, PS=ch.PlayerTrackSurface, jEnd=Math.min(l.e-1, j3+Math.round(run.tick*1.5));
         for (let j=(ti>=0?ti:j0);j<=jEnd;j++){ const m=M?M[j]:NaN; if ((PS&&PS[j]===0) || m>=15) offT+=1/run.tick; else if ((m===9||m===10) && j>apex) paintT+=1/run.tick; } }   // paint before the apex is the inside of the corner
       per.push({best:l===A.best, lap:l.lap, brk, peak, trail: ti>=0 ? ch.Brake[ti] : NaN, trailAvg: trailN? trailSum/trailN : NaN, trailT, absTI: absTI/run.tick, slideTI, usTI, usPower, usEntry, usMid,
         vTI: ti>=0 ? ch.Speed[ti]*3.6 : NaN, pickRel: pick>=0 ? dist(pick)-dist(apex) : NaN,
-        reapply, dump, relFrac, corrE, lifts, exitSlide, offT, paintT, wide: offT>=0.1 || paintT>=0.3, pickFull: pick>=0&&full>=0 ? (full-pick)/run.tick : NaN,
+        reapply, dump, relFrac, corrE, lifts, exitSlide, offT, paintT, ovl, trailApex, sag, lockGrow, bigLock, hoverT, wide: offT>=0.1 || paintT>=0.3, pickFull: pick>=0&&full>=0 ? (full-pick)/run.tick : NaN,
         ti: ti>=0 ? dist(ti) : NaN, apexD: dist(apex), coast, pick: pick>=0?dist(pick):NaN, full: full>=0?dist(full):NaN, vmin:ch.Speed[apex]*3.6, corr, time:ch.SessionTime[j3]-ch.SessionTime[j0]});
     }
     // the reference is your OPTIMAL lap: your fastest pass through this corner on any lap (not just the best lap)

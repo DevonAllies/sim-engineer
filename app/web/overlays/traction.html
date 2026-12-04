@@ -99,19 +99,25 @@ function add(s){
   const rear = V>12 && ay>4 && ((absR>0.08 && st*r<0 && Math.abs(st)>0.04 && dR>-0.3) || (us<-2 && kmh>=100)), front = us>2.2;
   // corners: from when the car loads up (0.6 g combined) until it's been light (under 0.4 g) for half a second
   const lim=limAt(b,x,y), u=Number.isFinite(lim)&&lim>0 ? g/lim : NaN;
-  if (g>0.6){ if (!S.seg) S.seg={t0:s.SessionTime, n:0, u:[], fr:0, re:0, abs:0, brk:0, light:0, vmin:kmh};
-    const c=S.seg; c.light=0; c.n++; if (Number.isFinite(u)) c.u.push(u); if (front) c.fr++; if (rear) c.re++; if (s.Brake>0.1){ c.brk++; if (s.BrakeABSactive) c.abs++; } c.vmin=Math.min(c.vmin,kmh); }
+  if (g>0.6){ if (!S.seg) S.seg={t0:s.SessionTime, n:0, u:[], p:{E:[],M:[],X:[]}, fr:0, re:0, abs:0, brk:0, light:0, vmin:kmh};
+    const c=S.seg; c.light=0; c.n++; if (Number.isFinite(u)){ c.u.push(u); c.p[s.Brake>0.1?"E":s.Throttle>0.2?"X":"M"].push(u); } if (front) c.fr++; if (rear) c.re++; if (s.Brake>0.1){ c.brk++; if (s.BrakeABSactive) c.abs++; } c.vmin=Math.min(c.vmin,kmh); }
   else if (S.seg && g<0.4 && ++S.seg.light>30) closeSeg(s.SessionTime);
   S.u=u; S.slide = front ? "front" : rear ? "rear" : "";
 }
 function closeSeg(t){ const c=S.seg; S.seg=null; if (!c || c.n<30 || c.u.length<20) return;
   const hz=c.n/Math.max(0.1,t-c.t0), uMed=q(c.u,0.6), fr=c.fr/hz, re=c.re/hz;
+  // by phase (entry = on the brakes, exit = on the power, mid = in between): most drivers are under the limit in one phase,
+  // not all three, so the verdict names the weakest one. The limit is the peak the car has shown, so a phase driven right on it
+  // still reads about 85–90%.
+  const PH=[["E","on entry","entry"],["M","mid-corner","mid"],["X","on exit","exit"]], pu={}; for (const [k] of PH) if ((c.p[k]||[]).length>=10) pu[k]=q(c.p[k],0.6);
+  const detail=PH.filter(([k])=>pu[k]!==undefined).map(([k,,sh])=>`${sh} ${Math.round(Math.min(pu[k],1)*100)}`).join(" · ");
+  const weak=PH.filter(([k])=>pu[k]!==undefined).sort((a,b)=>pu[a[0]]-pu[b[0]])[0];
   let v; if (re>=0.2) v={c:"o", w:"Over: rear sliding"}; else if (fr>=0.3) v={c:"o", w:"Over: front sliding"};
-  // the limit is the peak the car has shown, so a corner driven right on it still averages about 85–90%
-  else if (uMed<0.78) v={c:"u", w:`Under: ${Math.round(uMed*100)}% of grip used`};
-  else if (uMed<0.88) v={c:"c", w:`Close: ${Math.round(uMed*100)}%, a little more to come`};
-  else v={c:"g", w:`On the limit: ${Math.round(Math.min(uMed,1)*100)}%`};
-  S.last.unshift({...v, at:`${Math.round(c.vmin)} km/h corner`}); S.last.length=Math.min(S.last.length,3); }
+  else if (weak && pu[weak[0]]<0.78) v={c:"u", w:`Under ${weak[1]}: ${Math.round(pu[weak[0]]*100)}%`};
+  else if (weak && pu[weak[0]]<0.88) v={c:"c", w:`Close, a little more ${weak[1]}`};
+  else if (!weak && uMed<0.78) v={c:"u", w:`Under: ${Math.round(uMed*100)}% of grip used`};
+  else v={c:"g", w:`On the limit${weak?"":`: ${Math.round(Math.min(uMed,1)*100)}%`}`};
+  S.last.unshift({...v, at: detail || `${Math.round(c.vmin)} km/h corner`}); S.last.length=Math.min(S.last.length,3); }
 // ---- drawing ----
 function vis(){ document.body.classList.toggle("hidden", !(edit || S.onTrack)); }
 function draw(){

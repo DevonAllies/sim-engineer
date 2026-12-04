@@ -128,7 +128,7 @@ function word(el, a, minN=20){
 }
 
 // ---------- iRacing data ----------
-const WANT = ["PlayerTrackSurface","PlayerTrackSurfaceMaterial","SessionTime","Speed","SteeringWheelAngle","YawRate","LatAccel","Brake","Throttle","Lap","LapDist","LapDistPct","OnPitRoad","IsOnTrack","PlayerCarInPitStall","BrakeABSactive","VertAccel","LFspeed","RFspeed","LRspeed","RRspeed",
+const WANT = ["PlayerTrackSurface","PlayerTrackSurfaceMaterial","SessionTime","ThrottleRaw","Speed","SteeringWheelAngle","YawRate","LatAccel","Brake","Throttle","Lap","LapDist","LapDistPct","OnPitRoad","IsOnTrack","PlayerCarInPitStall","BrakeABSactive","VertAccel","LFspeed","RFspeed","LRspeed","RRspeed",
   "LFrideHeight","RFrideHeight","LRrideHeight","RRrideHeight","CFSRrideHeight","dcBrakeBias","dcTractionControl","dcABS",
   "LFpressure","RFpressure","LRpressure","RRpressure",
   "LFtempL","LFtempM","LFtempR","RFtempL","RFtempM","RFtempR","LRtempL","LRtempM","LRtempR","RRtempL","RRtempM","RRtempR"];
@@ -179,6 +179,14 @@ function closeCorner(){
                  usIn: corner.usIn.length>5 ? median(corner.usIn) : NaN, slide:corner.slide,
                  ph:{entry:corner.ph.entry.length>8?median(corner.ph.entry):NaN, mid:corner.ph.mid.length>8?median(corner.ph.mid):NaN, exit:corner.ph.exit.length>8?median(corner.ph.exit):NaN}};
     rec.offT=corner.offT||0; rec.paintT=corner.paintT||0; rec.widePh=corner.widePh||"";
+    // a clean exit (from the GT3 book): the most lock at the apex and none added after it, and one throttle press without a lift
+    // steering smoothed over ~0.15 s so bumps kicking the wheel through the force feedback don't count
+    { const S0=corner.st||[], W=9; let pre=0, post=0; for (let i=0;i<S0.length;i++){ let s=0,n=0; for (let k=Math.max(0,i-W+1);k<=i;k++){ s+=S0[k][1]; n++; } const a=s/n; const d=S0[i][0];
+        // "after the apex" starts 15 m past the slowest point (it often comes a touch before the real apex) and ends at full throttle;
+        // it counts only when the lock grows clearly: about 6° of wheel and 12% more than at the apex
+        if (d<=corner.apexAt) pre=Math.max(pre,a); else if (d>corner.apexAt+15 && (!Number.isFinite(corner.powAt) || d<=corner.powAt)) post=Math.max(post,a); }
+      rec.lockGrow = post-pre > Math.max(0.10, pre*0.12); }
+    rec.lifts=corner.lifts||0; rec.thMax=corner.thMax||0;
     ST.cur.corners.push(rec);
     // the verdict waits 1.5 s (or until the next corner): running wide often happens just after the corner has "closed", on the exit
     flushPend(); ST.pend={rec, until:(ST.last?ST.last.SessionTime:0)+1.5};
@@ -194,7 +202,12 @@ function trackEdge(s, dt){
   // paint before the apex is the inside of the corner (clipping it is fine); only paint after the apex is running wide
   const add=(o, ph)=>{ if (off){ o.offT=(o.offT||0)+dt; if (!o.widePh) o.widePh=ph; } else if (paint && ph==="exit"){ o.paintT=(o.paintT||0)+dt; if (!o.widePh) o.widePh=ph; } };
   if (corner) add(corner, s.LapDist>corner.apexAt+5 ? "exit" : "entry");
-  if (ST.pend){ add(ST.pend.rec, "exit"); if (s.SessionTime>=ST.pend.until) flushPend(); }
+  // throttle on the way out: after the apex, until it reaches full, a drop of more than 12% is a lift
+  // the pedal itself (ThrottleRaw): the Throttle channel also shows traction control cutting power, which isn't a lift
+  const tp = Number.isFinite(s.ThrottleRaw) ? s.ThrottleRaw : s.Throttle;
+  const thr=(o, after)=>{ if (!after || tp<0.2 || (o.thMax||0)>=0.98) return; if (tp>(o.thMax||0)) o.thMax=tp; else if (o.thMax-tp>0.12){ o.lifts=(o.lifts||0)+1; o.thMax=tp; } };
+  if (corner) thr(corner, s.LapDist>corner.apexAt);
+  if (ST.pend){ add(ST.pend.rec, "exit"); thr(ST.pend.rec, true); if (s.SessionTime>=ST.pend.until) flushPend(); }
 }
 // corner entry coaching: compare this corner with the same corner on your best lap
 // ---------- time lost per corner to the fastest car in your class (live: every car's position, 20x a second) ----------
@@ -327,6 +340,9 @@ function judge(rec){
     else if (Number.isFinite(P.loss) && Math.abs(P.loss)<=0.03) v={w:"Same as your best", c:"ok", d:lt+" "+vs};
     else if (dM>1 && dX>-1) v={w:"Good corner", c:"ok", d: lt ? lt+" "+vs : d};
     else if (dX<-3) v={w:"Slow exit", c:"warn", d};
+    // a quick corner still isn't a good one if the exit wasn't clean: one throttle press, and the wheel unwinding from the apex
+    if (v && v.c==="ok" && (rec.lifts>0 || rec.lockGrow))
+      v={w:"Quick, but not clean", c:"c1", d:[rec.lifts>0?"the throttle lifted on the way out: press once, 0 to 100":"", rec.lockGrow?"steering added after the apex: the most lock belongs at the apex":""].filter(Boolean).join(" · ") + (lt?` (${lt} ${vs})`:"")};
   } else if (pushIn) v={w:"Too fast in (front pushing)", c:"warn", d:""};
   else if (slide) v={w:"Unstable entry (rear slid)", c:"warn", d:""};
   if (v){ ST.coach={name, ...v, t:Date.now()}; addLog(`${name}: ${v.w}${v.d?" ("+v.d+")":""}`); }
@@ -405,7 +421,8 @@ function addSample(s){
     if (kmh<corner.min){ corner.apexP=s.LapDistPct; corner.apexAt=s.LapDist; corner.powAt=NaN; }
     if (!Number.isFinite(corner.powAt) && s.Throttle>0.95 && s.LapDist>corner.apexAt) corner.powAt=s.LapDist;
     corner.min=Math.min(corner.min,kmh); corner.lastV=kmh;
-    if (Number.isFinite(us)){ corner.us.push(us); corner.v.push(kmh); if (s.Brake>0.05 || corner.us.length<30) corner.usIn.push(us); } quiet=0; }
+    if (Number.isFinite(us)){ corner.us.push(us); corner.v.push(kmh); if (s.Brake>0.05 || corner.us.length<30) corner.usIn.push(us); }
+    (corner.st||(corner.st=[])).push([s.LapDist, Math.abs(st)]); quiet=0; }
   else if (corner){ corner.lastV=kmh; if (!Number.isFinite(corner.powAt) && s.Throttle>0.95 && s.LapDist>corner.apexAt) corner.powAt=s.LapDist; if (ay<4 && ++quiet>18) closeCorner(); }
   const os = V>12 && ay>4 && ((Math.abs(r)>0.08 && st*r<0 && Math.abs(st)>0.04) || us<-1.5);
   if (os){ ST.osRun++; if (ST.osRun===8){ ST.cur.slides++; if (corner) corner.slide=true; addLog(`Slide ${s.Brake>0.05?"on entry":s.Throttle<0.4?"mid-corner":"on exit"} at ${atKm(s.LapDist)}`); } } else ST.osRun=0;
