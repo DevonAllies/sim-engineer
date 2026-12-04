@@ -2690,10 +2690,30 @@ async function evShareStint(run, A, rec){
   EVS.stints={}; evWriteFiles(); }
 // drivers with no stints in the event yet: their earlier stints in this car at this track (yours from your database, teammates' shared ones)
 // so the plan has a fuel use and lap time before anyone has driven in the event
+// a stint of yours (or a teammate's) that counts for an event: same car and track, this season, with a lap time and fuel use
+const evStintFits=(e, r)=>r && !r.wet && ((e.car && r.car===e.car) || evSameCar(e.carName, r.carName) || (!e.car && evNameMatch(e.carName, r.carName||""))) && (e.track ? r.track===e.track : evNameMatch(String(e.trackName).split(/ - | \(/)[0], r.trackName||""))
+  && (r.laps||0)>=1 && Number.isFinite(r.med) && Number.isFinite(r.fuel) && r.fuel>0 && (!LEARN_CUTOFF || !r.date || r.date>=LEARN_CUTOFF);
+// when you're in an event: your earlier stints in its car at its track go to the event too (summaries only, once), so the team's plan has your numbers
+const EV_HIST_DONE={};
+async function evShareHistory(e, me){
+  const key=e.id+"|"+me; if (!e || !me || EV_HIST_DONE[key] || !window.se.eventWrite || !LEARN) return 0; EV_HIST_DONE[key]=1;
+  const have=new Set((await window.se.eventList(e.id, "stints", ".json.gz")).map(f=>f.rel.replace(/\\/g,"/").split("/").pop()));
+  const mine=Object.values(LEARN).filter(r=>!r.historic && r.id && evStintFits(e, r)).sort((a,b)=>(b.date||0)-(a.date||0)).slice(0,40);
+  let n=0; for (const r of mine){ const file=fileSafe(r.id.replace(/\|/g," "))+".json.gz"; if (have.has(file)) continue;
+    const o={v:1, driver:me, hist:true}; for (const k of TEAM_STINT_KEYS) if (r[k]!==undefined) o[k]=r[k];
+    try { if (await window.se.eventWrite(e.id, `stints/${fileSafe(me)}/${file}`, await gz(JSON.stringify(o)), false)) n++; } catch(x){} }
+  // and your reference lap here (your fastest clean dry lap, with its trace), so GP can compare your teammates with it straight away
+  const refCar=(mine[0]||{}).car||e.car;
+  if (refCar && e.track && window.se.learnKvGet){ try {
+    const o=await window.se.learnKvGet("reflap", `${refCar}|${e.track}|dry`), when=o ? String(o.date||"").replace(":",".") : "";
+    if (o && o.ch && Number.isFinite(o.lapTime) && /^\d{4}-\d\d-\d\d \d\d\.\d\d$/.test(when)){
+      const file=`${fileSafe(me)} ${when} ${o.lapTime.toFixed(3)}.json.gz`, L=await window.se.eventList(e.id, "laps", ".json.gz");
+      if (!L.some(f=>f.rel.replace(/\\/g,"/").split("/").pop()===file)){ const x=Object.assign({}, o, {driver:me, best:true, ref:true}); delete x.stint;
+        if (await window.se.eventWrite(e.id, `laps/${fileSafe(refCar)}/${fileSafe(e.track)}/${file}`, await gz(JSON.stringify(x)), false)) n++; } } } catch(x){} }
+  if (n) EVS.stints={}; return n; }
 async function evHistory(e, me, have){
   if (typeof TEAMSTINTS!=="undefined" && !TEAMSTINTS.length && TEAM.dir) { try { await teamLoadStints(); } catch(x){} }
-  const ok=r=>r && (e.car ? r.car===e.car : evNameMatch(e.carName, r.carName||"")) && (e.track ? r.track===e.track : evNameMatch(String(e.trackName).split(/ - | \(/)[0], r.trackName||""))
-    && (r.laps||0)>=1 && Number.isFinite(r.med) && Number.isFinite(r.fuel) && r.fuel>0 && (!LEARN_CUTOFF || !r.date || r.date>=LEARN_CUTOFF);
+  const ok=r=>evStintFits(e, r);
   const out=[];
   if (me && !have.has(me)) for (const r of Object.values(LEARN||{})) if (ok(r) && !r.historic) out.push(Object.assign({}, r, {driver:me, hist:true}));
   for (const r of (typeof TEAMSTINTS!=="undefined"?TEAMSTINTS:[])) if (ok(r) && r.driver && !have.has(r.driver)) out.push(Object.assign({}, r, {hist:true}));
@@ -2754,13 +2774,18 @@ setTimeout(()=>{ evWriteFiles(); setInterval(evWriteFiles, 5*60000); }, 20000);
 const evNorm = s => String(s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim();
 function evNameMatch(a, b){ const A=evNorm(a).split(" ").filter(w=>w.length>1), B=new Set(evNorm(b).split(" ")); if (!A.length) return false; const hit=A.filter(w=>B.has(w)).length; return hit>=Math.min(2, A.length) || (A.length>=1 && hit/A.length>=0.6); }
 function evMatches(run, e){
-  const carOk = e.car ? run.carPath===e.car : (evNameMatch(e.carName, run.carName) || evNameMatch(run.carName, e.carName));
+  const carOk = (e.car && run.carPath===e.car) || evSameCar(e.carName, run.carName) || (!e.car && (evNameMatch(e.carName, run.carName) || evNameMatch(run.carName, e.carName)));
   const wi=run.info.WeekendInfo||{}, tn=[wi.TrackDisplayName, wi.TrackConfigName, wi.TrackName].filter(Boolean).join(" ");
   const trackOk = e.track ? learnTrackOf(run)===e.track : (evNameMatch(String(e.trackName).split(/ - | \(/)[0], tn));
   return carOk && trackOk; }
 // the schedule's car names against the cars the app knows (from your stints), so an event from the schedule gets the right car id
+const evSameCar=(a, b)=>!!a && !!b && evNorm(a)===evNorm(b);
 function evCarId(name){ const known={}; for (const r of Object.values(LEARN||{})) if (r.car && r.carName) known[r.car]=r.carName; for (const r of runs) if (r.carPath) known[r.carPath]=r.carName;
-  let best=null; for (const [id,nm] of Object.entries(known)) if (evNameMatch(name, nm) && evNameMatch(nm, name)) best=id; return best; }
+  const W=s=>evNorm(s).split(" ").filter(w=>w.length>1), A=W(name); let best=null, bs=0;
+  for (const [id,nm] of Object.entries(known)){ if (evSameCar(name, nm)) return id;
+    const B=W(nm); if (!A.length || !B.length || A[0]!==B[0]) continue;   // the make has to be the same
+    const sc=A.filter(w=>B.includes(w)).length/Math.max(A.length, B.length); if (sc>bs && sc>=0.6){ bs=sc; best=id; } }
+  return best; }
 function evTrackId(name){ const base=String(name).split(/ - | \(/)[0]; let best=null; for (const r of Object.values(LEARN||{})) if (r.track && r.trackName && evNameMatch(base, r.trackName)) { best=r.track; if (evNameMatch(name, r.trackName)) break; } return best; }
 // a schedule week's length: hours, minutes or laps
 let EV_SCHED_ALL=false, EV_SCHED_Q="";
@@ -2787,6 +2812,7 @@ async function renderEvents(){
       <li><b>Everyone else</b> puts the code in <b>Join a team</b> there and clicks <b>Join</b>, and types their name.</li></ol>
       <p class="muted" style="font-size:12px;margin:6px 0 0">Only the people the folder is shared with can see it. After this, events are made and joined from this page.</p></section>`; return; }
   const meName=TEAM.driver||(runs[current]?myName(runs[current]):"");
+  { const a=EVS.list.find(x=>x.id===EVS.active); if (a && meName) evShareHistory(a, meName).then(n=>{ if (n && view==="events") renderEvents(); }).catch(()=>{}); }
   if (meName && window.se.teamHello) await window.se.teamHello(meName, APPVER);
   const members=window.se.teamMembers ? (await window.se.teamMembers()).sort((a,b)=>(b.seen||0)-(a.seen||0)) : [];
   const ago=t=>{ const m=(Date.now()-t)/6e4; return m<2?"now":m<60?Math.round(m)+" min ago":m<1440?Math.round(m/60)+" h ago":Math.round(m/1440)+" days ago"; };
@@ -7153,6 +7179,33 @@ function wearModelHTML(run, A, S){
    <p class="muted" style="font-size:12px">Tread used = 100% minus the worst of inside / middle / outside on the worse tyre of each axle, measured when the stint ended in the pits. More stints, especially longer ones, make the curve more reliable.</p>
   </section>`;
 }
+// Hanna with the team: when this car and track is your current team event, the event's start plan (your stints) and your teammates' fuel and pace next to yours
+const EVP={};
+function hannaEventHTML(run, B, LT){
+  if (!window.se || !window.se.eventAll) return "";
+  if (!EVS.loaded){ EVS.loaded=true; evLoad().then(()=>{ if (EVS.active && view==="hanna") rerender(); }).catch(()=>{}); return ""; }
+  const e=evActive(); if (!e || !evMatches(run, e)) return "";
+  const me=TEAM.driver||myName(run), c=EVP[e.id];
+  if (!c || (!c.busy && Date.now()-c.t>60000)){ EVP[e.id]=Object.assign({t:0}, c, {busy:true});
+    evDataPlus(e, me).then(D=>{ EVP[e.id]={P:evPlan(e, D, Object.assign({hours:e.hours}, EV_OPT)), t:Date.now()}; if (view==="hanna") rerender(); }).catch(()=>{ EVP[e.id]={P:null, t:Date.now()}; }); }
+  const P=c&&c.P; if (!P) return `<section><h2>Team event · ${esc(e.name)}</h2><p class="muted">${c&&c.t?"No team numbers for this event yet.":"Loading the team's numbers…"}</p></section>`;
+  const others=P.drivers.filter(d=>d.driver!==me && Number.isFinite(d.fuel));
+  const vs=(d)=>{ const df=d.fuel-B, dl=d.med-LT;
+    return `<tr><td><b>${esc(d.driver)}</b>${d.hist?' <span class="muted" style="font-size:11px">(earlier stints)</span>':""}</td>
+      <td>${fmt(d.fuel,2)} L${Number.isFinite(df)&&Math.abs(df)>=0.03?` <span class="muted">(${df<0?fmt(-df,2)+" L less":fmt(df,2)+" L more"} than you)</span>`:""}</td>
+      <td>${fmtTime(d.med)}${Number.isFinite(dl)&&Math.abs(dl)>=0.05?` <span class="muted">(${dl<0?fmt(-dl,2)+" s quicker":fmt(dl,2)+" s slower"})</span>`:""}</td>
+      <td>${Number.isFinite(d.coast)?fmt(d.coast,1)+" s/lap":"–"}</td></tr>`; };
+  // whoever saves fuel without losing much time: the one to copy
+  const saver=others.filter(d=>d.fuel<B-0.03 && d.med-LT<0.3).sort((a,b)=>a.fuel-b.fuel)[0];
+  const mine=(P.stints||[]).filter(s=>s.driver===me);
+  return `<section><h2>Team event · ${esc(e.name)} <small>${esc(e.date||"")}${e.hours?` · ${e.hours} h`:""} · the start plan from Team events</small></h2>
+    ${P.stints&&P.stints.length?`<p class="summary">The team plan: <b>${P.perTank} laps a tank</b>, <b>${P.stops} stop${P.stops===1?"":"s"}</b>, ${P.raceLaps} laps at ${fmtTime(P.lap)} on ${fmt(P.fuel,2)} L a lap (the thirstiest driver, to be safe).
+      ${mine.length?`You drive stint${mine.length>1?"s":""} ${mine.map(s=>`<b>${s.n}</b> (from lap ${s.startLap}, ${s.laps} laps${s.add==null?", the start":`, add ${fmt(s.add,1)} L`})`).join(", ")}.`:`You're not in the plan's stints yet: say you're in on Team events.`}</p>`
+      :`<p class="muted">${esc(P.why||"")}</p>`}
+    ${others.length?`<div class="tablewrap" style="margin-top:8px"><table style="font-size:13px"><tr><th>Teammate</th><th>Fuel a lap</th><th>Typical lap</th><th>Coasting</th></tr>${others.map(vs).join("")}</table></div>`
+      :`<p class="muted" style="font-size:13px">No teammate numbers here yet: they show up once a teammate drives this car at this track, or opens Team events after joining.</p>`}
+    ${saver?`<p class="summary" style="margin-top:8px"><b>${esc(saver.driver)}</b> uses ${fmt(B-saver.fuel,2)} L a lap less than you${saver.med-LT>0.05?` for ${fmt(saver.med-LT,2)} s a lap`:" at the same pace"}: over a ${P.perTank||"full"}-lap tank that's ${fmt((B-saver.fuel)*(P.perTank||1),1)} L. Team events → Lift and coast shows where they lift.</p>`:""}
+  </section>`; }
 // ---------- Hanna · strategy: fuel, stops, targets, tyres for the race ----------
 function hannaHTML(run, A){
   const di=run.info.DriverInfo||{}, tank=(parseFloat(di.DriverCarFuelMaxLtr)||0)*(parseFloat(di.DriverCarMaxFuelPct)||1);
@@ -7180,6 +7233,7 @@ function hannaHTML(run, A){
    </div>
    ${plan.length>1?`<div class="tablewrap" style="margin-top:10px"><table><tr><th>Stint</th><th>Fuel</th><th>Laps</th></tr>${plan.map(p=>`<tr><td>${p.s}</td><td>${p.s===1?"start with ":"add "}${fmt(p.fuel,1)} L</td><td>${p.laps}</td></tr>`).join("")}</table></div>`:""}
   </section>
+  ${hannaEventHTML(run, B, LT)}
   <section><h2>Tyres for the race</h2>
    ${TW?`<p class="summary">Working window: front ${Math.round(TW.front)}°C, rear ${Math.round(TW.rear)}°C (target ${TW.lo}–${TW.hi}°C on the garage reading). ${TW.front<TW.lo-2||TW.rear<TW.lo-2?"Below the window: the tyres won't give their best until they're warmer; see Tyres for what to change.":TW.front>TW.hi+2||TW.rear>TW.hi+2?"Above the window: expect them to fade over a long stint.":"In the window."}</p>`:""}
    ${W?`<div class="grid">${Object.entries(W.t).map(([c,t])=>`<div class="stat"><div class="k">${c} tread</div><div class="v">${fmt(t.min,1)}%</div><div class="s">${fmt(t.perLap,2)}% a lap</div></div>`).join("")}</div>
