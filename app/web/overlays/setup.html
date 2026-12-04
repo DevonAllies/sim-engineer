@@ -60,7 +60,7 @@ body.edit #editbar{display:block}
 const $=id=>document.getElementById(id);
 let TEXT=1;
 if (window.se && window.se.onStyle) window.se.onStyle(s=>{ TEXT=s.text||1; document.body.style.fontFamily=`"${s.font||"Segoe UI"}", system-ui, sans-serif`; draw(); });
-let edit=false, plan=null, where={connected:false, inGarage:false};
+let edit=false, plan=null, where={connected:false, inGarage:false, wx:null};
 if (window.se){ window.se.onEditMode(on=>{ edit=on; document.body.classList.toggle("edit",on); vis(); });
   window.se.onPlan(p=>{ plan=p; draw(); }); window.se.getPlan().then(p=>{ plan=p; draw(); }); }
 const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -90,8 +90,10 @@ function delta(a, b){ const x=parseFloat(a), y=parseFloat(b); if (!Number.isFini
   return `${d>0?"+":"−"}${Math.abs(d).toFixed(dec)}`; }
 function compose(B, o){
   const L=B.lines||[], C=B.changes||[];
+  // wet or dry: the track now, and the stint these changes come from
+  let h=wxHTML(B);
   // status strip
-  let h=`<div class="chips">${L.map(l=>`<span class="chip ${l.c||""}" title="${esc(l.v)}"><i></i>${esc(l.k)}</span>`).join("")}</div>`;
+  h+=`<div class="chips">${L.map(l=>`<span class="chip ${l.c||""}" title="${esc(l.v)}"><i></i>${esc(l.k)}</span>`).join("")}</div>`;
   const bad=L.filter(l=>l.c==="warn").slice(0,2);
   if (bad.length) h+=bad.map(l=>`<div class="why"><b>${esc(l.k)}:</b> ${esc(l.v)}</div>`).join("");
   // the changes
@@ -110,6 +112,16 @@ function compose(B, o){
   if (plan.load || plan.saveAs) h+=`<div class="foot">${plan.load?`From <b>${esc(plan.load)}</b>`:""}${plan.saveAs?` · save as <b>${esc(plan.saveAs)}</b>`:""}</div>`;
   return h;
 }
+const WETN=["","dry","mostly dry","very lightly wet","lightly wet","moderately wet","very wet","extremely wet"];
+function wxHTML(B){
+  const W=where.wx, from=B.wet||null, nowWet=W ? (W.decl || W.wn>=4) : null;
+  const now = W && W.wn>0 ? `Track now: <b>${esc(WETN[W.wn]||"")}</b>${W.rain>0.05?` · rain ${Math.round(W.rain*100)}%`:""}${W.decl?" · declared wet":""}` : "";
+  const was = from ? `changes from a <b>${from.wet?"wet":"dry"}</b> stint${from.wet&&from.wetness?` (${esc(from.wetness)})`:""}` : "";
+  let h = now||was ? `<div class="chips"><span class="chip ${nowWet?"warn":"ok"}"><i></i>${nowWet===null?(from&&from.wet?"Wet":"Dry"):nowWet?"Wet":"Dry"}</span> <span style="font-size:.9em;color:var(--muted)">${[now,was].filter(Boolean).join(" · ")}</span></div>` : "";
+  if (from && nowWet!==null && !!from.wet!==nowWet) h += nowWet
+    ? `<div class="why"><b>Wet now:</b> these changes are for the dry. For the wet: softer anti-roll bars, more rear wing, a bit more ride height, brake bias a click or two rearward.</div>`
+    : `<div class="why"><b>Dry now:</b> these changes come from a wet stint. In the dry go back to your dry setup.</div>`;
+  return h; }
 window.addEventListener("resize", ()=>draw());
 // where is the car? (garage / pit stall = show, driving = hide)
 const TYPES={0:"getUint8",1:"getUint8",2:"getInt32",3:"getUint32",4:"getFloat32",5:"getFloat64"};
@@ -122,7 +134,9 @@ async function poll(){
       for (let i=0;i<i32(24);i++){ const o=i32(28)+i*144; vars[cstr(new Uint8Array(b,o+16,32))]={type:i32(o),off:i32(o+4)}; } meta={vars,bufLen:i32(36)}; gen=st.gen; } }
     if (meta && st.total>0){ const r=await fetch("/live/data?from=-1&max=1",{cache:"no-store"}); const b=await r.arrayBuffer();
       if (b.byteLength>=meta.bufLen){ const dv=new DataView(b), g=k=>{ const v=meta.vars[k]; return v? dv[TYPES[v.type]](v.off,true) : 0; };
-        where.inGarage = !g("IsOnTrack") || !!g("PlayerCarInPitStall"); } }
+        where.inGarage = !g("IsOnTrack") || !!g("PlayerCarInPitStall");
+        const wx={wn:meta.vars.TrackWetness?g("TrackWetness"):0, decl:meta.vars.WeatherDeclaredWet?!!g("WeatherDeclaredWet"):false, rain:meta.vars.Precipitation?g("Precipitation"):0}, k=JSON.stringify([wx.wn,wx.decl,Math.round(wx.rain*20)]);
+        if (k!==where.wxk){ where.wxk=k; where.wx=wx; draw(); } } }
   }catch(e){ where.connected=false; }
   vis(); setTimeout(poll, 500);
 }

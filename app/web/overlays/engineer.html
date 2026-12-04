@@ -128,7 +128,7 @@ function word(el, a, minN=20){
 }
 
 // ---------- iRacing data ----------
-const WANT = ["PlayerTrackSurface","PlayerTrackSurfaceMaterial","SessionTime","ThrottleRaw","Speed","SteeringWheelAngle","YawRate","LatAccel","Brake","Throttle","Lap","LapDist","LapDistPct","OnPitRoad","IsOnTrack","PlayerCarInPitStall","BrakeABSactive","VertAccel","LFspeed","RFspeed","LRspeed","RRspeed",
+const WANT = ["TrackWetness","WeatherDeclaredWet","Precipitation","PlayerTrackSurface","PlayerTrackSurfaceMaterial","SessionTime","ThrottleRaw","Speed","SteeringWheelAngle","YawRate","LatAccel","Brake","Throttle","Lap","LapDist","LapDistPct","OnPitRoad","IsOnTrack","PlayerCarInPitStall","BrakeABSactive","VertAccel","LFspeed","RFspeed","LRspeed","RRspeed",
   "LFrideHeight","RFrideHeight","LRrideHeight","RRrideHeight","CFSRrideHeight","dcBrakeBias","dcTractionControl","dcABS",
   "LFpressure","RFpressure","LRpressure","RRpressure",
   "LFtempL","LFtempM","LFtempR","RFtempL","RFtempM","RFtempR","LRtempL","LRtempM","LRtempR","RRtempL","RRtempM","RRtempR"];
@@ -383,7 +383,7 @@ function endLap(){
 }
 function addSample(s){
   const car = CARS[ST.meta.car] || {wb:2.65};
-  ST.last = s;
+  ST.last = s; wetWatch(s);
   if (ST.lap!==null && s.Lap!==ST.lap) endLap();
   ST.lap = s.Lap;
   if (!s.IsOnTrack || s.OnPitRoad){ if (s.OnPitRoad){ ST.cur.valid=false; ST.outLap=true; } return; }   // in/out laps don't count
@@ -564,6 +564,20 @@ function drawInCar(s, car){
 }
 // ---------- team radio ----------
 const say = (text, pri=1) => { if (window.se && window.se.radioSay) window.se.radioSay("bono", text, pri); };
+
+// ---------- rain: what the track is doing (iRacing's track wetness, declared wet, rain), said once each time it changes ----------
+const WETN=["","dry","mostly dry","very lightly wet","lightly wet","moderately wet","very wet","extremely wet"];
+const WX={lvl:-1, said:-1, t:0};
+const wetLevel = s => { const wn=+s.TrackWetness||0, rain=+s.Precipitation||0; return s.WeatherDeclaredWet || wn>=4 ? 2 : (wn===3 || rain>0.05) ? 1 : wn>0 ? 0 : -1; };
+function wetWatch(s){ const l=wetLevel(s), now=+s.SessionTime||0; if (l<0) return;
+  if (l!==WX.lvl){ WX.lvl=l; WX.t=now; return; }
+  if (l===WX.said || now-WX.t<20) return;   // the same for 20 s, so a flicker isn't called
+  const first=WX.said<0; WX.said=l; if (first && l===0) return;   // a dry track at the start needs no call
+  const txt=RAIN_CALL(l, s, WETN[+s.TrackWetness]||"wet"); if (txt) say(txt, 2); }
+// Bono: what the rain does to the car, and which way the setup goes for the wet
+const RAIN_CALL = (l, s, wn) => l===1 ? "Rain's starting. Grip drops first on the brakes and on the painted lines. Keep it tidy, I'll tell you how the balance changes."
+  : l===2 ? `Track's ${wn}. Less grip everywhere, so the car will push on entry and step out on the power. If it stays wet, the setup wants softer anti-roll bars, more rear wing, a bit more ride height, and brake bias a click or two rearward.`
+  : "Track's drying. Grip comes back on the dry line first. A wet setup will start to feel soft and lazy now.";
 const PH = {entry:"on entry", mid:"mid-corner", exit:"on exit"};
 function balanceCall(){   // after each clean lap: say the balance only when it changes
   if ((ST.lapsClean||0)<2) return; const L=ST.prev; if (!L) return;

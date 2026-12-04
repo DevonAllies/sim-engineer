@@ -48,7 +48,7 @@ let edit=false;
 if (window.se) window.se.onEditMode(on => { edit=on; document.body.classList.toggle("edit", on); });
 
 // ---------- data ----------
-const WANT = ["LatAccel","LongAccel","YawRate","LFspeed","RFspeed","LRspeed","RRspeed","PlayerTrackSurface","SessionTime","Speed","Brake","Throttle","SteeringWheelAngle","Lap","LapDist","LapDistPct","OnPitRoad","IsOnTrack","PlayerCarInPitStall"];
+const WANT = ["TrackWetness","WeatherDeclaredWet","Precipitation","LatAccel","LongAccel","YawRate","LFspeed","RFspeed","LRspeed","RRspeed","PlayerTrackSurface","SessionTime","Speed","Brake","Throttle","SteeringWheelAngle","Lap","LapDist","LapDistPct","OnPitRoad","IsOnTrack","PlayerCarInPitStall"];
 const TYPES = {0:"getUint8",1:"getUint8",2:"getInt32",3:"getUint32",4:"getFloat32",5:"getFloat64"};
 const cstr = b => { let s=""; for (const x of b){ if(!x) break; s+=String.fromCharCode(x);} return s; };
 function parseMeta(buf){
@@ -74,7 +74,7 @@ const newLap = () => ({n:[], v:[], b:[], t:[], s:[], tm:[], g:[], fs:[], rs:[], 
 const ST = { envS:[], envL:null, envC:null, sgn:[0,0], K:null, Kstored:false, ratios:[], wb:2.65, gen:null, si:null, next:-120, meta:null, last:null, lap:null, lapT0:null, cur:newLap(), connected:false,
   ref:null, refSrc:"", refBest:Infinity, best:Infinity, corners:null, names:null, hist:null, histDirty:false, msg:null, outLap:true };
 function addSample(s){
-  ST.last = s;
+  ST.last = s; wetWatch(s);
   if (ST.lap!==null && s.Lap!==ST.lap) endLap(s);
   ST.lap = s.Lap;
   if (!s.IsOnTrack || s.OnPitRoad){ ST.cur.valid=false; if (s.OnPitRoad) ST.outLap=true; return; }
@@ -353,6 +353,20 @@ function cornerDone(k, car, r){
 const esc = x => String(x).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 // ---------- team radio ----------
 const say = (text, pri=1) => { if (window.se && window.se.radioSay) window.se.radioSay("gp", text, pri); };
+
+// ---------- rain: what the track is doing (iRacing's track wetness, declared wet, rain), said once each time it changes ----------
+const WETN=["","dry","mostly dry","very lightly wet","lightly wet","moderately wet","very wet","extremely wet"];
+const WX={lvl:-1, said:-1, t:0};
+const wetLevel = s => { const wn=+s.TrackWetness||0, rain=+s.Precipitation||0; return s.WeatherDeclaredWet || wn>=4 ? 2 : (wn===3 || rain>0.05) ? 1 : wn>0 ? 0 : -1; };
+function wetWatch(s){ const l=wetLevel(s), now=+s.SessionTime||0; if (l<0) return;
+  if (l!==WX.lvl){ WX.lvl=l; WX.t=now; return; }
+  if (l===WX.said || now-WX.t<20) return;   // the same for 20 s, so a flicker isn't called
+  const first=WX.said<0; WX.said=l; if (first && l===0) return;   // a dry track at the start needs no call
+  const txt=RAIN_CALL(l, s, WETN[+s.TrackWetness]||"wet"); if (txt) say(txt, 2); }
+// GP: how to drive it in the rain
+const RAIN_CALL = (l, s, wn) => l===1 ? "Rain starting. Brake a little earlier and lighter, and stay off the kerbs and the white lines."
+  : l===2 ? `Track's ${wn}. Brake earlier and softer, keep off the kerbs and painted lines, and try a line off the rubbered racing line, it grips better in the wet. Smooth on the throttle out of the slow corners.`
+  : "It's drying. The racing line dries first, so go back to it. Brake points come back to normal lap by lap.";
 // turn the on-screen tip into something that sounds right out loud
 const spoken = t => String(t).replace(/^T(\d+)$/, "Turn $1").replace(/\([^)]*\)/g, "").replace(/(\d+) m\b/g, "$1 metres").replace(/(\d+(?:\.\d+)?) s\b/g, "$1 seconds").replace(/km\/h/g, "k p h")
   .replace(/(\d+)%/g, "$1 percent").replace(/\s*:\s*/g, ", ").replace(/\s+/g, " ").trim();

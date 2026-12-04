@@ -69,7 +69,7 @@ let edit=false;
 if (window.se) window.se.onEditMode(on => { edit=on; document.body.classList.toggle("edit", on); });
 
 // ---------- data ----------
-const WANT = ["SessionTime","SessionTimeRemain","SessionLapsRemainEx","FuelLevel","Lap","LapDistPct","OnPitRoad","IsOnTrack","PlayerCarInPitStall","Speed"];
+const WANT = ["TrackWetness","WeatherDeclaredWet","Precipitation","SessionTime","SessionTimeRemain","SessionLapsRemainEx","FuelLevel","Lap","LapDistPct","OnPitRoad","IsOnTrack","PlayerCarInPitStall","Speed"];
 const TYPES = {0:"getUint8",1:"getUint8",2:"getInt32",3:"getUint32",4:"getFloat32",5:"getFloat64"};
 const cstr = b => { let s=""; for (const x of b){ if(!x) break; s+=String.fromCharCode(x);} return s; };
 function parseMeta(buf){
@@ -91,7 +91,7 @@ function decode(dv,p,vars){ const s={}; for (const k of WANT){ const v=vars[k]; 
 // ---------- fuel ledger: every clean lap measured at the line ----------
 const ST = { stintLaps:0, treadBase:null, dbl:null, gen:null, si:null, next:-60, meta:null, last:null, lap:null, lapFuel:NaN, lapT0:NaN, lapClean:true, laps:[], connected:false };
 function addSample(s){
-  ST.last = s;
+  ST.last = s; wetWatch(s);
   if (s.OnPitRoad || !s.IsOnTrack) ST.lapClean = false;
   if (ST.lap!==null && s.Lap!==ST.lap){
     const used = ST.lapFuel - s.FuelLevel, t = s.SessionTime - ST.lapT0;
@@ -150,6 +150,20 @@ function treadUpdate(old){
 }
 // ---------- team radio: Hanna's calls ----------
 const say = (text, pri=1) => { if (window.se && window.se.radioSay) window.se.radioSay("hanna", text, pri); };
+
+// ---------- rain: what the track is doing (iRacing's track wetness, declared wet, rain), said once each time it changes ----------
+const WETN=["","dry","mostly dry","very lightly wet","lightly wet","moderately wet","very wet","extremely wet"];
+const WX={lvl:-1, said:-1, t:0};
+const wetLevel = s => { const wn=+s.TrackWetness||0, rain=+s.Precipitation||0; return s.WeatherDeclaredWet || wn>=4 ? 2 : (wn===3 || rain>0.05) ? 1 : wn>0 ? 0 : -1; };
+function wetWatch(s){ const l=wetLevel(s), now=+s.SessionTime||0; if (l<0) return;
+  if (l!==WX.lvl){ WX.lvl=l; WX.t=now; return; }
+  if (l===WX.said || now-WX.t<20) return;   // the same for 20 s, so a flicker isn't called
+  const first=WX.said<0; WX.said=l; if (first && l===0) return;   // a dry track at the start needs no call
+  const txt=RAIN_CALL(l, s, WETN[+s.TrackWetness]||"wet"); if (txt) say(txt, 2); }
+// Hanna: what the rain does to fuel and the race
+const RAIN_CALL = (l, s, wn) => l===1 ? "Rain's coming. Laps will get slower and fuel use per lap will drop. Give the fuel numbers two or three laps to settle."
+  : l===2 ? `Track's ${wn}. Slower laps, less fuel a lap, fewer laps to the flag: the fuel numbers will shift over the next few laps.${s.WeatherDeclaredWet?" It's declared wet, so wet tyres are allowed at the next stop.":""}`
+  : "Track's drying. Pace and fuel use will climb back up. Watch the fuel numbers for a few laps.";
 const R = { lap:0, mode:"", window:false, dbl:"", warn:0 };
 const n1 = v => Number.isFinite(v) ? (Math.round(v*10)/10).toString() : "";
 function lapCall(){

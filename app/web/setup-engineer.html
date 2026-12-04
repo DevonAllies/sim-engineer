@@ -4744,7 +4744,7 @@ function setupBrief(run){
   { const n=A.events?A.events.length/A.rep.length:NaN; if (Number.isFinite(n)) L.push({k:"Slides", v:`${fmt(n,1)} a lap`, c:n>2?"warn":"ok"}); }
   let next=""; try { const d=document.createElement("div"); d.innerHTML=setupOrderHTML(run, A); const row=[...d.querySelectorAll("tr")].find(tr=>tr.querySelector(".warn")); if (row){ const td=row.querySelectorAll("td"); next=`${td[1].innerText.trim()}: ${td[2].innerText.trim()}`; } } catch(e){}
   return {when:`${A.rep.length} clean lap${A.rep.length===1?"":"s"}`, car:run.carName, track:((run.info.WeekendInfo||{}).TrackDisplayName)||"", stint:run.short||"",
-    changes:(()=>{ try { return setupCards(run); } catch(e){ console.error("setupCards", e); return []; } })(), lines:L.slice(0,5), next:next.length>110?next.slice(0,108)+"…":next}; }
+    changes:(()=>{ try { return setupCards(run); } catch(e){ console.error("setupCards", e); return []; } })(), lines:L.slice(0,5), next:next.length>110?next.slice(0,108)+"…":next, wet:(()=>{ try { const W=wetOf(run); return {wet:W.wet, wetness:W.wetness, compound:W.compound}; } catch(e){ return null; } })()}; }
 // the switched-on change cards, as the Setup overlay shows them: what you feel, the garage clicks, what you should feel after
 function setupCards(run){
   if (!run.sug || !run.sug.length) return [];
@@ -8673,7 +8673,7 @@ function wetOf(run){
   const wet=/wet|rain|inter/i.test(compound) || decl>0.5 || wn>=4;
   return run._wet={wet:!!wet, compound:String(compound), wetness:Number.isFinite(wn)?WETNESS[Math.round(wn)]||"":"", key:wet?"wet":"dry"}; }
 const sameSurface = (r, run) => (r.wet?"wet":"dry")===wetOf(run).key;   // a remembered stint driven in the same conditions as this one
-const wetNote = run => { const W=wetOf(run); return W.wet ? `<div class="sugg p2" style="margin:0 0 8px"><h3>Wet session${W.wetness?` (track ${esc(W.wetness)})`:""} · ${esc(W.compound)} tyres</h3><p style="margin:4px 0 0">Tyre models, windows and the setup learning use your wet stints only. ${Object.values(LEARN||{}).some(r=>r.wet&&r.car===run.carPath)?"":"This is your first wet stint in this car: it's learning, so the numbers firm up after a few wet stints."}</p></div>` : ""; };
+const wetNote = run => { const W=wetOf(run); return W.wet ? `<div class="sugg p2" style="margin:0 0 8px"><h3>Wet session${W.wetness?` (track ${esc(W.wetness)})`:""} · ${esc(W.compound)} tyres</h3><p style="margin:4px 0 0"><b>What the rain does:</b> less grip everywhere, most on the brakes, the kerbs and the painted lines; the car pushes on entry and steps out on the power, and less load goes through the tyres, so they run cooler. <b>Setup for the wet:</b> softer anti-roll bars and springs, more rear wing, a bit more ride height, brake bias a click or two rearward. <b>Driving:</b> brake earlier and softer, keep off the kerbs and painted lines, try a line off the rubbered racing line, smooth on the throttle.</p><p style="margin:4px 0 0">Tyre models, windows and the setup learning use your wet stints only. ${Object.values(LEARN||{}).some(r=>r.wet&&r.car===run.carPath)?"":"This is your first wet stint in this car: it's learning, so the numbers firm up after a few wet stints."}</p></div>` : ""; };
 // --- tyre heat: where it comes from, so you know how to drive (and set the car up) for more or less of it ---
 // Each second, an axle's tyre temperature rises with the work the tyres do and falls with cooling:
 //   dT/dt = c_brake·braking power + c_corner·cornering power + c_slide·sliding + c_slip·wheel slip − k·(T − air)·(1 + speed/30)
