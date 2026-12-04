@@ -2245,7 +2245,7 @@ function drPeak(){ const run=runs[current]; if (!run || !run.ch || !run.ch.Brake
 const ease = x => x<=0?0:x>=1?1:x*x*(3-2*x);
 const seg = (t,a,b) => (t-a)/(b-a);
 // the drills: a target for each control over time (reps of rep seconds), and what each one trains
-function drDefs(){ const pk=drPeak();
+function drDefs(){ const pk=drPeak(), rot=+PREFS.get("drillRot",540)||540;
   return [
     {id:"stab", name:"Brake: hit the peak", ch:["brk"], rep:3, reps:4, what:`Get to your peak brake (${Math.round(pk*100)}%) fast, hold it flat, let go cleanly. Trains a firm, repeatable first hit.`,
       f:t=>({brk: t<0.5?0 : t<0.6?pk*seg(t,0.5,0.6) : t<1.8?pk : t<2.0?pk*(1-seg(t,1.8,2.0)) : 0})},
@@ -2266,6 +2266,51 @@ function drDefs(){ const pk=drPeak();
         return {brk: t<0.4?0 : t<0.5?pk*seg(t,0.4,0.5) : t<1.0?pk : t<2.4?pk*(1-ease(seg(t,1.0,2.4))) : 0,
           steer: s*(t<1.0?0 : t<2.4?a*ease(seg(t,1.0,2.4)) : t<3.0?a : t<4.6?a*(1-ease(seg(t,3.0,4.6))) : 0),
           thr: t<2.7?0 : t<3.0?0.3*seg(t,2.7,3.0) : t<4.6?0.3+0.7*ease(seg(t,3.0,4.6)) : t<5.2?1 : 0}; }},
+    // ---- from the GitGud books (src says which book and page) ----
+    {id:"blindThr", src:"Training Manual p. 32", name:"Throttle: eyes closed", ch:["thr"], rep:4.5, reps:5, blind:[0.5,0.8,0.25,0.95,0.10],
+      what:"Read the number, close your eyes, press to it and hold. The bar stays hidden until you let go, then you see how close you were. Does your 50% really feel like 50%?",
+      f:(t,i)=>({thr: t>=1 && t<3.5 ? [0.5,0.8,0.25,0.95,0.10][i] : 0})},
+    {id:"blindBrk", src:"Training Manual p. 37", name:"Brake: eyes closed", ch:["brk"], rep:4.5, reps:6, blind:[0.8,0.2,0.5,0.9,0.1,0.05],
+      what:"The same with the brake, down to 5%. Too much is a lock-up or understeer, too little is a long stop and no rotation.",
+      f:(t,i)=>({brk: t>=1 && t<3.5 ? [0.8,0.2,0.5,0.9,0.1,0.05][i] : 0})},
+    {id:"shapes", src:"GT3 book D1.1", name:"Brake: two shapes", ch:["brk"], rep:4, reps:6,
+      what:`Alternates the GT3 shape (peak ${Math.round(pk*100)}%, hold two seconds, bleed to a 5% tail, then 1–2% as an active press) with the formula shape (a hard peak released straight away). Keep pressing after the peak so the block doesn't sag.`,
+      f:(t,i)=>({brk: i%2===0
+        ? (t<0.4?0 : t<0.55?pk*seg(t,0.4,0.55) : t<2.5?pk : t<3.2?pk-(pk-0.05)*ease(seg(t,2.5,3.2)) : t<3.5?0.05-0.03*seg(t,3.2,3.5) : t<3.85?0.02 : 0)
+        : (t<0.4?0 : t<0.5?pk*seg(t,0.4,0.5) : t<0.7?pk : t<1.2?pk*(1-ease(seg(t,0.7,1.2))) : 0)})},
+    {id:"parked", src:"Vol. 1 p. 83 · GT3 book D8.1", name:"Brake: hard, hold, taper, 1–3%", ch:["brk"], rep:5.5, reps:3,
+      what:"The parked trail-braking drill: press hard, hold two seconds, taper, then hold 2% as an active press (not a resting foot) to the end. The last few per cent are the finest control you have.",
+      f:t=>({brk: t<0.4?0 : t<0.5?pk*seg(t,0.4,0.5) : t<2.5?pk : t<3.5?pk-(pk-0.03)*ease(seg(t,2.5,3.5)) : t<3.8?0.03-0.01*seg(t,3.5,3.8) : t<5.0?0.02 : 0})},
+    {id:"to50", src:"Training Manual p. 65", name:"Pedals: 100 to 50", ch:["thr","brk"], rep:4, reps:4,
+      what:"Full pedal, then down to exactly 50% and hold. Alternates throttle and brake, so your foot learns how much force each percentage is.",
+      f:(t,i)=>{ const v = t<0.4?0 : t<0.6?seg(t,0.4,0.6) : t<1.5?1 : t<1.8?1-0.5*ease(seg(t,1.5,1.8)) : t<3.3?0.5 : t<3.5?0.5*(1-seg(t,3.3,3.5)) : 0; return i%2 ? {thr:0, brk:v} : {thr:v, brk:0}; }},
+    {id:"thrSteer", src:"Training Manual p. 65", name:"Throttle as the wheel unwinds", ch:["steer","thr"], rep:6, reps:3,
+      what:"Start with 180° of lock. Unwind to straight while the throttle comes in at the same rate, then turn back in as it goes off. Throttle follows the steering: the smooth exit for powerful or low-grip cars.",
+      f:(t,i)=>{ const s=i%2?-1:1, a=Math.min(0.9, 180/(rot/2));
+        return {steer: s*(t<0.6?a*ease(seg(t,0,0.6)) : t<1.0?a : t<3.0?a*(1-seg(t,1.0,3.0)) : t<3.6?0 : t<5.4?a*seg(t,3.6,5.4) : a*(1-ease(seg(t,5.4,6.0)))),
+          thr: t<1.0?0 : t<3.0?seg(t,1.0,3.0) : t<3.6?1 : t<5.4?1-seg(t,3.6,5.4) : 0}; }},
+    {id:"noCoast", src:"Training Manual p. 68", name:"Brake into throttle, no gap", ch:["brk","thr"], rep:4.5, reps:4,
+      what:"Trail the brake all the way down and pick up the throttle as it reaches zero: no coasting gap (the book's limit is 0.2 s) and no overlap either.",
+      f:t=>({brk: t<0.4?0 : t<0.5?pk*seg(t,0.4,0.5) : t<1.0?pk : t<2.4?pk*(1-ease(seg(t,1.0,2.4))) : 0,
+        thr: t<2.2?0 : t<3.4?Math.pow(seg(t,2.2,3.4),1.3) : t<4.1?1 : 0})},
+    {id:"freeze", src:"Vol. 1 p. 77 · GT3 book D8.1", name:"Steering freeze", ch:["brk","steer","thr"], rep:6, reps:3,
+      what:"Brake, steer once to point the car, then freeze the wheel while the brake tapers off. In the car the brake does the turning: if you'd need more lock, you dropped the brake too soon. Then throttle once as you unwind.",
+      f:(t,i)=>{ const s=i%2?-1:1, a=0.25;
+        return {brk: t<0.4?0 : t<0.5?pk*seg(t,0.4,0.5) : t<1.0?pk : t<3.2?pk-(pk-0.05)*ease(seg(t,1.0,3.2)) : t<3.4?0.05*(1-seg(t,3.2,3.4)) : 0,
+          steer: s*(t<1.0?0 : t<1.6?a*ease(seg(t,1.0,1.6)) : t<3.6?a : t<5.0?a*(1-ease(seg(t,3.6,5.0))) : 0),
+          thr: t<3.4?0 : t<4.4?ease(seg(t,3.4,4.4)) : t<5.6?1 : 0}; }},
+    {id:"bhg", src:"Vol. 1 p. 78", name:"Brake, hold, go", ch:["brk","thr"], rep:5, reps:3,
+      what:"Brake, hold a light trail right to the apex, then go to full throttle in one press. No throttle going up and down on the exit.",
+      f:t=>({brk: t<0.4?0 : t<0.5?pk*seg(t,0.4,0.5) : t<1.0?pk : t<1.6?pk-(pk-0.2)*ease(seg(t,1.0,1.6)) : t<3.0?0.2-0.05*seg(t,1.6,3.0) : t<3.15?0.15*(1-seg(t,3.0,3.15)) : 0,
+        thr: t<3.0?0 : t<3.6?ease(seg(t,3.0,3.6)) : t<4.6?1 : 0})},
+    {id:"lift", src:"Vol. 1 throttle drill", name:"Throttle: the small lift", ch:["thr"], rep:3, reps:4,
+      what:"At full throttle, lift 5–10% and go straight back to full. Never down to 60: a small correction at the top of the throttle, not a lift to nothing.",
+      f:t=>({thr: t<0.3?0 : t<0.6?seg(t,0.3,0.6) : t<1.4?1 : t<1.6?1-0.08*seg(t,1.4,1.6) : t<1.8?0.92+0.08*seg(t,1.6,1.8) : t<2.6?1 : 0})},
+    {id:"apexKick", src:"GT3 book D11.1 · Vol. 3 D6.1", name:"Steering: ask for more at the apex", ch:["brk","steer"], rep:5, reps:4,
+      what:"Wheel straight at the brake peak, build the lock as the brake bleeds off (patient first, then faster), then add 5–10° exactly at the apex and hold. In the car: if it tightens there was grip left, if it pushes that's the limit.",
+      f:(t,i)=>{ const s=i%2?-1:1, a=0.22, kick=Math.min(0.1, 7.5/(rot/2));
+        return {brk: t<0.4?0 : t<0.5?pk*seg(t,0.4,0.5) : t<1.0?pk : t<2.6?pk*(1-ease(seg(t,1.0,2.6))) : 0,
+          steer: s*(t<1.0?0 : t<2.6?a*Math.pow(seg(t,1.0,2.6),2) : t<2.85?a+kick*ease(seg(t,2.6,2.85)) : t<3.6?a+kick : t<4.6?(a+kick)*(1-ease(seg(t,3.6,4.6))) : 0)}; }},
   ]; }
 // which drills fit where you struggle, from the open stint's corner breakdown
 function drForYou(){ const run=runs[current]; if (!run) return null; if (!run.A) { try { run.A=analyze(run); } catch(e){ return null; } } if (!run.A || run.A.error) return null;
@@ -2278,6 +2323,93 @@ function drForYou(){ const run=runs[current]; if (!run) return null; if (!run.A)
     if (/steering corrections/.test(w)) add("steer", r.n, "you correct the steering mid-corner");
     if (/turned in|turn in \d+ km\/h faster/.test(w)) add("stab", r.n, "you arrive too fast at turn-in"); }
   return {run:run.short, list:Object.values(hit).sort((a,b)=>b.at.size-a.at.size)}; }
+// ---- in-car drills from the GitGud books: done in iRacing with an Active Reset, summarised here (see the book page for the full card) ----
+// fix = the technique checks (GP tab scores) each drill works on, so the ones for your weak checks come first
+const GG_DRILLS = [
+  {id:"gThresh", book:"Training Manual p. 39 · Vol. 1", cls:"any", title:"Threshold braking: the shortest stop", combo:"FIA F4 at Okayama Short, Active Reset before the marked braking spot",
+    steps:["Brake at the mark in a straight line and stop as short as you can.","Reset and note where you stopped. Listen to the tyres.","Check the stop for overlap, a slow build, pressure in the ABS window or a lock, late downshifts."], goal:"The same stopping point three times in a row.", fix:["tAbs","tPlat"]},
+  {id:"gTrailF4", book:"Training Manual p. 42–48", cls:"any", title:"Trail-brake curve (and spin on 5%)", combo:"FIA F4 at Lédenon (mini-drill), then Okayama Short. Porsche Cup at Laguna Seca punishes mistakes the most",
+    steps:["Mini-drill: lift at the same point and coast the corners. Then add only 5% brake with a little lock, held constant. The car should spin: a small input does a lot.","Main drill: hard first hit, peak, then bleed off as the speed drops and you turn. Hold a small pressure until the throttle comes in.","Avoid: braking too hard, trailing off too early or too fast, and overlap with the throttle."], goal:"The corner done consistently at your best time.", fix:["tOn","tApex","tSmooth"]},
+  {id:"gWindow", book:"GT3 book D3.1", cls:"gt3", title:"Out of the ABS window before the wheel turns", combo:"Any GT3, one heavy braking zone at the end of a long straight, with ABS showing on the overlay or the pedal",
+    steps:["Brake hard enough to touch ABS once in the straight-line part, then come back out.","Release the top of the trace sooner, so the pressure is below the window before you steer.","If the car answers late, you turned in the window: release earlier.","One run that never touches ABS: note how much earlier you had to brake."], goal:"Three runs with ABS only at the top of the trace and the car answering at turn-in.", fix:["tAbs","iPoint"]},
+  {id:"gLadder", book:"GT3 book D5.1", cls:"gt3", title:"The braking ladder", combo:"Any GT3 at a slow corner (Spa Bus Stop, Monza T1, Hockenheim hairpin). One rung per session, 5–10 minutes",
+    steps:["Stop in a straight line only, wheel straight at the peak.","Off the throttle fully, then brake (no overlap). Add the downshifts once that's clean.","Reach the peak faster.","Hold a plateau of 80–90% to the turn-in.","Trail in from 10–20%, under 10% by the apex, about 5% at the end."], goal:"A rectangle with a tail: wheel straight at the peak, no overlap, ABS only at the top, no gap before turn-in.", fix:["tPlat","tOvl","tOn","tApex"]},
+  {id:"gStable", book:"Training Manual p. 59", cls:"any", title:"Stable vs overlapped braking", combo:"BMW M2 at Okayama, Active Reset on the back straight",
+    steps:["Brake three times with the throttle still on as the brake goes on.","Now lift just before braking, at the same spot.","Feel the extra stability. The speed shouldn't drop."], goal:"No overlap in any braking zone, with the same entry speed.", fix:["tOvl"]},
+  {id:"gTrailGT3", book:"GT3 book D8.1 · Vol. 1 p. 83", cls:"gt3", title:"Steering freeze, then brake–hold–go", combo:"Any car on one long medium-speed corner (Oulton Park T1 is the example), not a chicane",
+    steps:["One run with no trail: note the lock the corner needs.","Brake, steer once, freeze the angle and drag the brake. If you run wide, the brake was doing the turning.","Brake, hold to the apex, then throttle 0 to 100 from one chosen object.","If it feels wrong: brake earlier, softer and longer."], goal:"Three runs where the wheel angle never grows after turn-in and the throttle goes 0 to 100 once.", fix:["tOn","iLock","iHands","hProg"]},
+  {id:"gNoMore", book:"Vol. 1 (steering)", cls:"any", title:"No more lock after the apex", combo:"Any car, any track, one focus for the session, steering trace on the overlay",
+    steps:["Three laps with the wheel straight at the first brake peak.","Three laps building lock to one maximum at the apex, never past 90° except in hairpins.","Three laps holding that maximum a beat, then unwinding as the throttle goes on.","If the car won't turn, add brake or lift. Fix it with the pedals, not more lock."], goal:"Three laps whose steering trace peaks at the apex and never climbs again until the next corner.", fix:["iLock","iHands"]},
+  {id:"gMinTrail", book:"Vol. 1", cls:"any", title:"Minimum trail pressure", combo:"An MX-5 or any slow car, one long medium-speed corner with run-off",
+    steps:["Five baseline runs: note the throttle point.","Five runs with the trail 5% higher: notice the missed apex.","Lower the trail a step at a time with the wheel frozen, until the rear starts to dance.","Catch it with a small brake reapply, not the wheel."], goal:"The lowest trail that still rotates the car.", fix:["tApex","tOn"]},
+  {id:"gTwoApp", book:"GT3 book D7.1", cls:"gt3", title:"Two approaches to a fast corner", combo:"Any GT3 at a high-speed corner (Hockenheim), delta on",
+    steps:["Brake very softly, hold it to the apex, then throttle. Several runs.","Lower the brake until the car stops rotating, then one step back up.","Then brake later and harder, release fast, and aim for earlier throttle.","Compare the deltas."], goal:"The balanced run beats your old time, and the aggressive one gets on the throttle earlier without understeer.", fix:["tCarry","iSpeed"]},
+  {id:"gSpin", book:"GT3 book D6.1 · Training Manual p. 66", cls:"gt3", title:"Spin on purpose, then the clean shape", combo:"Any GT3 at a medium-speed corner (Monza's last corner), stay in the one corner",
+    steps:["Spin it on entry on purpose: a sharper brake and a sharper turn-in.","Drift it and catch it, then carry more speed while still catching it.","Drive the clean shape: fast to the peak, short hold, one drop, no dips.","One exact brake reference, and a throttle reference where it goes 0 to 100 with the least modulation."], goal:"Beat your sector time with one brake motion and one throttle motion.", fix:["iBal","tSmooth"]},
+  {id:"gUAP", book:"GT3 book D13.1", cls:"gt3", title:"Under, at, past, hold", combo:"Any GT3, a corner where you can spin safely, G-meter or the Traction circle overlay on",
+    steps:["Brake early and add lock at the apex: feel the grip you had left.","Peak harder and turn with the brake on so it spins, on purpose.","Spin, drift and catch it, holding the slide a little longer each run.","After each run say under, at or past for entry, mid and exit, then check the Traction circle."], goal:"Your call matches the meter in all three phases, three runs in a row.", fix:["iBal","tCarry","iSpeed"]},
+  {id:"gLane", book:"GT3 book D10.1 · Training Manual p. 51–58", cls:"any", title:"The lane: rotate on the brake", combo:"Any car on the Centripetal Circuit, one lane all session, 3rd or 4th gear",
+    steps:["Raise the speed until the wheel goes light, back off, repeat right at the edge.","Hold a constant brake in the lane without adding lock and feel the car rotate.","Spike the brake harder at the start: faster rotation, then the flip to understeer.","Staircase the pressure round the arc, never adding lock."], goal:"A full lap of the lane rotating under brake, never understeering more than a beat.", fix:["iBal","iHands"]},
+  {id:"gApexMore", book:"GT3 book D11.1", cls:"gt3", title:"Ask for more at the apex", combo:"Any GT3 at a familiar medium-radius corner with a known apex",
+    steps:["Trail to the apex with the lock building patiently, then faster.","Exactly at the apex, add 5–10°.","If it tightens you had grip left; if it pushes, that's the limit.","Repeat with light hands so the force feedback tells you."], goal:"The same line three runs in a row, the extra lock within a car length of the apex.", fix:["iSpeed","tCarry"]},
+  {id:"gCoast", book:"Training Manual p. 68", cls:"any", title:"Coasting elimination", combo:"Any car, pedal overlay on",
+    steps:["Run laps aiming to remove every gap over 0.2 s between brake and throttle.","Trail the brake right down to where the throttle starts.","Use the overlay (or the GP tab's coasting check) to find the gaps."], goal:"No coasting over 0.2 s on a push lap.", fix:["hCoast"]},
+  {id:"gExitEntry", book:"GT3 book D12.1", cls:"gt3", title:"Exit first, then entry", combo:"Any GT3 on a long corner onto a straight (Mugello, Spa), throttle trace visible",
+    steps:["Hug the kerb on purpose three times and watch the throttle hover.","Widen the line until the throttle goes 0 to 100 in one rise. Only the exit matters now.","Then shorten the entry with a straighter run to the apex.","Replay from the chase camera and list unused track."], goal:"The sector beaten with a throttle trace that only rises.", fix:["hHover","hProg","hLine"]},
+  {id:"gConstant", book:"GT3 book D15.1", cls:"gt3", title:"Make the throttle the constant", combo:"Any GT3, a medium-speed corner with room on the exit",
+    steps:["Pick an object and go 0 to 100 from it, no modulation.","Track left on the exit: move the object earlier. Running out of road: change the entry, or move it later.","Keep the lock under 90°. If you need more, the brake release didn't rotate the car.","Check the trace: one brake motion, one throttle motion."], goal:"Three runs with one throttle motion and all the track used.", fix:["hProg","hHover","hPick"]},
+  {id:"gOnePress", book:"Vol. 1 · Training Manual p. 34", cls:"any", title:"One press, scored on 100%", combo:"BMW M2 at Navarra Medium, Active Reset in the second-to-last corner",
+    steps:["Warm up: at full throttle lift 5–10% and back, never down to 60.","Drive the last corner with each throttle technique: full, linear, low-step, high-step.","Score each run only on where you reach 100%, and drop any run where the throttle goes down after rising.","If it dips, change the entry, not the throttle."], goal:"Three runs with one rising throttle and 100% before the end of the exit kerb.", fix:["hProg","hPick"]},
+  {id:"gTC", book:"GT3 book D4.1", cls:"gt3", title:"The sector walk (TC light)", combo:"Any GT3 on a sector of 4–5 corners ending on a long straight (Spa sector 2)",
+    steps:["Drive the sector watching only the TC light.","Note which exits flash and for how long.","Where the exit leads nowhere, remove the flash with a softer first 20% of throttle.","Keep one short flash onto the straight."], goal:"TC only flashes onto the longest straights, never for more than a blink.", fix:["hTrac"]},
+  {id:"gBias", book:"GT3 book D9.1 · Vol. 1", cls:"any", title:"Bias sweep and the stop test", combo:"Any car with in-car brake bias, a heavy braking zone with one marker (Monza T1)",
+    steps:["At the default, note which end of the car complains.","Go forward three points (fronts lock), then back four (rears lock).","From the default, one click rearward at a time until the rear objects, then one back.","Stop test at the default and the new number, then check turn-in stability."], goal:"A number one click in front of rear locking that stops shorter and lasts five laps.", fix:["iPoint","tAbs"]},
+  {id:"gTrack", book:"Training Manual p. 13 · Vol. 1", cls:"any", title:"Every inch of the track", combo:"BMW M2 at Laguna Seca School, then the corner before the longest straight on your race track",
+    steps:["Three clean runs, replay from the chase camera: is the full width used?","Brush the grass with the outside tyres on entry and exit, where it isn't an off-track.","Replay with the line assist and strike out any lap inside the line."], goal:"Three clean runs with no unused width.", fix:["hLine"]},
+  {id:"gRefs", book:"Vol. 1", cls:"any", title:"Two references per corner", combo:"Any car, a track you know, its five most important corners",
+    steps:["Say each braking reference as one instant, not 'around'.","Five runs at the same reference, noting apex speed.","Mark where the throttle goes down on a fast lap and name what you see there.","Over-slow one entry on purpose and wait for the throttle reference."], goal:"Five corners with a brake and a throttle reference, apex speeds within a few km/h.", fix:["hPick"]},
+  {id:"gHands", book:"Training Manual p. 70", cls:"any", title:"Light hands", combo:"A car and track you know well, 10–15 laps at 70–80% pace building up",
+    steps:["Relax your shoulders, hold the wheel like two eggs.","Let the wheel unwind on its own on the exit.","On understeer don't grip harder; on oversteer don't tense up. Small corrections."], goal:"Smoother corrections and slides caught earlier.", fix:["iHands","iLock"]},
+  {id:"gSmooth", book:"Training Manual p. 67", cls:"any", title:"One motion per input", combo:"Any car, ignore the lap time",
+    steps:["One brake motion with a smooth trail.","One turn of the wheel into the corner.","One throttle motion as you open the wheel."], goal:"Corners with no double inputs or corrections.", fix:["tSmooth","iHands","hProg"]},
+  {id:"gSaves", book:"Training Manual p. 76 · Vol. 1", cls:"any", title:"Saving spins", combo:"A wet session, one car without ABS and one with",
+    steps:["Without ABS: provoke a spin on the exit and catch it with brake and throttle together.","With ABS: catch it with countersteer.","Then by steering into the spin. Unwind, don't add lock."], goal:"Three saves in a row with each method.", fix:[]},
+  {id:"gHairpin", book:"Vol. 1 hairpin drill · Vol. 3 D5.1", cls:"any", title:"The hairpin", combo:"Any GT3 at a hairpin onto a straight (Hockenheim)",
+    steps:["Outside edge, brake at the kerb with the wheel dead straight.","Near-constant pressure, downshifts done before you turn.","Trail down to low percentages as the lock goes on; more than 80° at the slowest point.","Throttle in the centre and unwind fast. Then try a rounded arc, a late apex and a too-late apex."], goal:"Full throttle earlier each set. That moment is the cleanest number for a hairpin.", fix:["hPick","tApex"]},
+  {id:"gFormulaMin", book:"Vol. 3 D2.1 · D11.1", cls:"formula", title:"Minimum speed, and the softer trail", combo:"A mechanical-grip open-wheeler, one medium-speed corner, minimum speed on screen",
+    steps:["Ten runs judged only by minimum speed.","Move up to a winged car on the same corner and note where the braking point moved.","In the faster cars, trail softer: the aero is doing the work at the start."], goal:"Minimum speed up three runs in a row.", fix:["tCarry","iSpeed"]},
+  {id:"gZeroSteer", book:"Vol. 3", cls:"formula", title:"Zero steering at the peak", combo:"A corner with an angled approach (Suzuka T1, Hockenheim hairpin)",
+    steps:["Point the car at the corner before you brake.","Wheel straight at the brake peak.","Add steering only as the brake bleeds off."], goal:"No steering while the brake is at its peak.", fix:["iPoint","tAbs"]},
+];
+// the technique checks (GP tab) you're weakest on in the open stint, with the corners where each one is weakest
+const TECH_NAME = {tOn:"trail at turn-in", tApex:"brake left at the apex", tCarry:"carrying speed in", tSmooth:"smooth release", tCtrl:"brake control", tAbs:"ABS after turn-in", tOvl:"pedal overlap", tPlat:"brake plateau",
+  iHands:"steering corrections", iBal:"balance at turn-in", iLock:"lock added after the apex", iPoint:"steering at the brake peak", iSpeed:"mid-corner speed",
+  hCoast:"coasting", hPick:"throttle pick-up point", hProg:"one throttle press", hTrac:"traction", hLine:"staying on track", hHover:"part-throttle hovering"};
+// which pedal-trainer drills work on each check
+const TECH_PEDAL = {tOn:["freeze","trail"], tApex:["parked","bhg"], tSmooth:["trail","shapes"], tCtrl:["blindBrk","parked"], tAbs:["shapes","stab"], tPlat:["shapes","parked"],
+  iHands:["freeze","steer"], iLock:["freeze","apexKick"], iPoint:["apexKick"], iSpeed:["apexKick"], hCoast:["noCoast"], hPick:["bhg"], hProg:["bhg","lift"], hHover:["bhg","thrRamp"], hTrac:["thrRamp","blindThr"]};
+function drTechWeak(){ const run=runs[current]; if (!run) return [];
+  if (!run.A) { try { run.A=analyze(run); } catch(e){ return []; } } if (!run.A || run.A.error) return [];
+  let S=null; try { S=techScores(run, run.A); } catch(e){} if (!S || !S.rows.length) return [];
+  const acc={};
+  for (const r of S.rows) for (const p of [r.pT, r.pI, r.pH]) if (p) for (const [k,v] of Object.entries(p)) if (Number.isFinite(v)){ const a=acc[k]=acc[k]||{k, sum:0, n:0, at:[]}; a.sum+=v; a.n++; if (v<0.5) a.at.push({n:r.n, v}); }
+  return Object.values(acc).map(a=>({k:a.k, v:a.sum/a.n, at:a.at.sort((x,y)=>x.v-y.v).map(x=>"T"+x.n)})).filter(a=>a.v<0.7 && TECH_NAME[a.k]).sort((a,b)=>a.v-b.v); }
+function drGGHTML(weak){
+  const wk=new Set(weak.map(w=>w.k)), f=PREFS.get("ggFilter","all");
+  const score=d=>d.fix.reduce((a,k)=>a+(wk.has(k)?1:0),0);
+  const list=GG_DRILLS.filter(d=>f==="all" || d.cls===f || (f!=="any" && d.cls==="any")).map(d=>({d, s:score(d)})).sort((a,b)=>b.s-a.s);
+  const chip=(v,l)=>`<button class="ghost ggf" data-f="${v}" style="padding:2px 10px;${f===v?"border-color:var(--accent);color:var(--accent)":""}">${l}</button>`;
+  const card=({d,s})=>{ const why=d.fix.filter(k=>wk.has(k)).map(k=>TECH_NAME[k]);
+    return `<details class="gcard ${s?"has":""}" style="margin:0 0 6px"><summary style="cursor:pointer"><b>${esc(d.title)}</b>${s?' <span class="badge">for you</span>':""} <span class="muted" style="font-size:12px">· ${esc(d.book)}</span></summary>
+      <div style="font-size:13px;margin:6px 0 2px"><span class="muted">Where:</span> ${esc(d.combo)}</div>
+      <ol style="margin:4px 0 4px 18px;padding:0;font-size:13px">${d.steps.map(x=>`<li>${esc(x)}</li>`).join("")}</ol>
+      <div style="font-size:13px"><span class="muted">Done when:</span> ${esc(d.goal)}</div>
+      ${why.length?`<div style="font-size:12px;margin-top:4px" class="muted">Works on your ${esc(why.join(", "))}.</div>`:""}</details>`; };
+  return `<section><h3 style="margin:0 0 6px">5. In the car <small class="muted" style="font-weight:400">drills from the GitGud books, done in iRacing with an Active Reset before the corner</small></h3>
+    <div class="row" style="gap:6px;margin:4px 0 8px">${chip("all","All")}${chip("gt3","GT3")}${chip("formula","Formula")}${chip("any","Any car")}</div>
+    ${weak.length?`<p style="font-size:13px;margin:4px 0 8px">From your technique scores, the drills for your ${esc(weak.slice(0,3).map(w=>TECH_NAME[w.k]).join(", "))} are at the top.</p>`:`<p class="muted" style="font-size:12px;margin:4px 0 8px">Open a stint and the drills for your weakest technique checks move to the top.</p>`}
+    ${list.map(card).join("")}
+    <p class="muted" style="font-size:12px;margin:4px 0">Short summaries: the books have the full cards with photos, set-ups and pro tips.</p></section>`; }
 const drScores = () => PREFS.get("drills", {}) || {};
 const drDev = id => (id||"").replace(/\(.*?\)/g,"").trim() || "device";
 // ---- corner drills: each corner of the open stint, with your fastest pass through it as the target ----
@@ -2349,13 +2481,14 @@ function drCornersHTML(){
 function renderDrills(){
   const box=$("#drillsbox"); if (!box) return;
   const P=drPads(), m=drMap(), defs=drDefs(), fy=drForYou(), sc=drScores(), rot=+PREFS.get("drillRot", 540)||540;
+  const weak=drTechWeak(), techIds=new Map(); for (const w of weak) for (const id of TECH_PEDAL[w.k]||[]) if (!techIds.has(id)) techIds.set(id, w);
   const have=k=>!!m[k], ready=defs.map(d=>d.ch.every(have));
   const devs = P.length ? P.map(p=>`<b>${esc(drDev(p.id))}</b> <span class="muted">(${p.axes.length} axes)</span>`).join(" · ") : `<span class="warn">No wheel or pedals seen yet.</span> Plug them in and press a pedal or a wheel button: the browser only shows a device once it's been touched.`;
   const calRow=k=>`<tr><td><b>${DR_NAME[k]}</b></td><td>${m[k]?`axis ${m[k].ax} on ${esc(drDev(m[k].id).slice(0,40))}`:'<span class="muted">not set</span>'}</td>
      <td style="width:40%"><div style="height:10px;background:var(--line);border-radius:5px;position:relative;overflow:hidden"><div id="drbar-${k}" style="position:absolute;top:0;bottom:0;left:${k==="steer"?"50%":"0"};width:0;background:${DR_COL[k]}"></div></div></td>
      <td style="white-space:nowrap"><button class="ghost drcal" data-k="${k}" style="padding:2px 10px">${m[k]?"Redo":"Find it"}</button>${m[k]?` <button class="ghost drinv" data-k="${k}" style="padding:2px 10px" title="${k==="steer"?"right reads as left: swap them":"reads full when you're off it: swap"}">Invert</button>`:""}</td></tr>`;
-  const card=(d,i)=>{ const h=sc[d.id]||[], last=h[h.length-1], best=h.length?Math.max(...h.map(x=>x.s)):null, mine=fy&&fy.list.find(x=>x.id===d.id);
-    return `<div class="gcard ${mine?"has":""}" style="display:flex;flex-direction:column;gap:6px"><div class="gtitle">${esc(d.name)}${mine?' <span class="badge">for you</span>':""}</div>
+  const card=(d,i)=>{ const h=sc[d.id]||[], last=h[h.length-1], best=h.length?Math.max(...h.map(x=>x.s)):null, mine=(fy&&fy.list.find(x=>x.id===d.id)) || techIds.get(d.id);
+    return `<div class="gcard ${mine?"has":""}" style="display:flex;flex-direction:column;gap:6px"><div class="gtitle">${esc(d.name)}${mine?' <span class="badge">for you</span>':""}${d.src?` <span class="muted" style="font-size:11px;font-weight:400">GitGud · ${esc(d.src)}</span>`:""}</div>
       <div style="font-size:12px">${esc(d.what)}</div>
       <div class="muted" style="font-size:12px">${d.ch.map(k=>`<span style="color:${DR_COL[k]}">■</span> ${DR_NAME[k].toLowerCase()}`).join(" ")} · ${d.reps} reps, ${Math.round(d.rep*d.reps)} s${last?` · last ${last.s}, best ${best}`:""}</div>
       <div><button class="drgo" data-i="${i}" ${ready[i]?"":"disabled"} style="padding:3px 12px">${ready[i]?"Start":"Set up "+d.ch.filter(k=>!have(k)).map(k=>DR_NAME[k].toLowerCase()).join(", ")+" first"}</button></div></div>`; };
@@ -2366,10 +2499,12 @@ function renderDrills(){
       <p class="muted" style="font-size:12px;margin:4px 0">"Find it": leave everything alone for a second, then press that pedal all the way (or turn the wheel fully right) and let go, when asked. Keep this window in front while you drill: the wheel is only read by the window you're using.
         Wheel rotation <input id="drrot" type="number" value="${rot}" min="180" max="1440" step="10" style="width:70px"> degrees (as set in your wheel software), so steering misses read in degrees.</p>
       <p class="muted" style="font-size:12px;margin:4px 0">Dead zones: one set in your pedal software (MOZA Pit House) is already in what the drills read, the same as in iRacing, so leave it. One set in iRacing's own pedal calibration isn't: type it here so the drills match the car. Brake <input id="drdzb" type="number" value="${+PREFS.get("drillDzB",0)||0}" min="0" max="30" step="1" style="width:55px">% · throttle <input id="drdzt" type="number" value="${+PREFS.get("drillDzT",0)||0}" min="0" max="30" step="1" style="width:55px">%. Check: with your foot resting on the brake, the bar should stay empty until you start braking for real.</p></section>
-    ${fy && fy.list.length?`<section><h3 style="margin:0 0 6px">2. For you</h3><p style="margin:4px 0;font-size:13px">From ${esc(fy.run)}: ${fy.list.slice(0,3).map(x=>`<b>${esc(defs.find(d=>d.id===x.id).name)}</b>, because ${esc(x.why)} (${[...x.at].slice(0,5).join(", ")})`).join("; ")}. These are marked below.</p></section>`
+    ${(fy && fy.list.length) || weak.length?`<section><h3 style="margin:0 0 6px">2. For you</h3>${fy && fy.list.length?`<p style="margin:4px 0;font-size:13px">From ${esc(fy.run)}: ${fy.list.slice(0,3).map(x=>`<b>${esc(defs.find(d=>d.id===x.id).name)}</b>, because ${esc(x.why)} (${[...x.at].slice(0,5).join(", ")})`).join("; ")}. These are marked below.</p>`:""}
+      ${weak.length?`<p style="margin:4px 0;font-size:13px">Your weakest technique checks: ${weak.slice(0,3).map(w=>{ const ids=(TECH_PEDAL[w.k]||[]).filter(id=>defs.some(d=>d.id===id)); return `<b>${esc(TECH_NAME[w.k])}</b> ${Math.round(w.v*100)}%${w.at.length?` (${w.at.slice(0,4).join(", ")})`:""}${ids.length?`: ${ids.map(id=>esc(defs.find(d=>d.id===id).name)).join(" or ")}`:""}`; }).join("; ")}. The in-car drills for them are at the top of section 5.</p>`:""}</section>`
       : `<section><h3 style="margin:0 0 6px">2. For you</h3><p class="muted" style="margin:4px 0;font-size:13px">Open a stint (or drive one) and the drills that match where you lose time are marked here. The rest are good for anyone.</p></section>`}
     <section><h3 style="margin:0 0 6px">3. Drills</h3><div class="sheet">${defs.map(card).join("")}</div></section>
     ${drCornersHTML()}
+    ${drGGHTML(weak)}
     <section id="drstage" class="${DR.drill?"":"hidden"}"><h3 id="drtitle" style="margin:0 0 6px"></h3>
       <canvas id="drcv" style="width:100%;height:280px;display:block;background:var(--panel);border:1px solid var(--line);border-radius:8px"></canvas>
       <div id="drmsg" style="margin:8px 0;font-size:14px"></div><div class="row" style="gap:8px"><button class="ghost" id="drstop" style="padding:3px 10px">Stop</button></div></section>`;
@@ -2378,6 +2513,7 @@ function renderDrills(){
     if (b.dataset.k==="steer") c.full=2*c.rest-c.full; else { const r=c.rest; c.rest=c.full; c.full=r; }
     PREFS.set("drillMap", m); renderDrills(); const mm=$("#drcalmsg"); if (mm) mm.innerHTML=`<span class="ok">${DR_NAME[b.dataset.k]} inverted.</span> Check the bar moves the right way.`; });
   document.querySelectorAll(".drgo").forEach(b=>b.onclick=()=>drStart(defs[+b.dataset.i]));
+  document.querySelectorAll(".ggf").forEach(b=>b.onclick=()=>{ PREFS.set("ggFilter", b.dataset.f); renderDrills(); });
   document.querySelectorAll(".drcorner").forEach(b=>b.onclick=()=>{ const run=runs[current], c=drCorners(run).find(x=>String(x.n)===b.dataset.n); if (c) drStart(drCornerDef(run,c)); });
   { const r=$("#drrot"); if (r) r.onchange=()=>{ PREFS.set("drillRot", +r.value||540); }; }
   for (const [id,key] of [["drdzb","drillDzB"],["drdzt","drillDzT"]]){ const el=$("#"+id); if (el) el.onchange=()=>{ PREFS.set(key, Math.min(30, Math.max(0, +el.value||0))); }; }
@@ -2410,7 +2546,7 @@ function drSample(){
   const D=DR.drill; if (!D || D.done) return;
   const d=D.d, T=d.rep*d.reps, t=(now-D.t0)/1000; D.t=t;
   if (t>=0 && t<T) D.log.push({t, v:{...v}, g:drTarget(d,t)});
-  const msg=$("#drmsg"); if (msg) msg.innerHTML = t<0 ? `Starting in <b>${Math.ceil(-t)}</b>… follow the thick line with the dot.` : `Rep ${Math.min(d.reps, Math.floor(t/d.rep)+1)} of ${d.reps}`;
+  const msg=$("#drmsg"); if (msg) msg.innerHTML = t<0 ? (d.blind ? `Starting in <b>${Math.ceil(-t)}</b>… read the number, close your eyes, press to it and hold until the line comes back.` : `Starting in <b>${Math.ceil(-t)}</b>… follow the thick line with the dot.`) : `Rep ${Math.min(d.reps, Math.floor(t/d.rep)+1)} of ${d.reps}`;
   if (t>=T){ D.done=true; drDraw(); drFinish(); }
 }
 function drLoop(){
@@ -2418,8 +2554,9 @@ function drLoop(){
   cancelAnimationFrame(DR.raf);
   const tick=()=>{ if (view!=="drills" || !$("#drillsbox")){ DR.raf=0; return; }
     const v=DR.v||{};
+    const hideBars = DR.drill && DR.drill.d.blind && !DR.drill.done;   // eyes-closed drills: no peeking at the bars
     for (const k of ["brk","thr","steer"]){ const b=$("#drbar-"+k); if (!b) continue; const x=v[k];
-      if (!Number.isFinite(x)){ b.style.width="0"; continue; }
+      if (!Number.isFinite(x) || hideBars){ b.style.width="0"; continue; }
       if (k==="steer"){ b.style.left=(x<0?50+x*50:50)+"%"; b.style.width=Math.abs(x)*50+"%"; } else b.style.width=(x*100)+"%"; }
     if (DR.drill && !DR.drill.done) drDraw();
     DR.raf=requestAnimationFrame(tick); };
@@ -2435,6 +2572,8 @@ function drDraw(){
   const ink=getComputedStyle(document.body).getPropertyValue("--muted").trim()||"#888";
   const pedals=d.ch.filter(k=>k!=="steer"), steer=d.ch.includes("steer"), lanes=(pedals.length?1:0)+(steer?1:0), lh=(H-20)/lanes;
   const back=1.5, ahead=2.5, X=tt=>W*0.38 + (tt-t)/(ahead+back)*W;
+  // eyes-closed drills hide the target and your trace for the rep you're doing, until you let go
+  const ri=Math.floor(t/d.rep), ph=t-ri*d.rep, shown=tt=>{ if (!d.blind) return true; if (tt<0) return false; const r=Math.floor(tt/d.rep); return r<ri || (r===ri && ph>=3.5); };
   const lanesY={}; let y=10; if (pedals.length){ lanesY.ped=[y, y+lh]; y+=lh; } if (steer) lanesY.steer=[y, y+lh];
   const Y=(k,val)=>{ if (k==="steer"){ const [a,b]=lanesY.steer, mid=(a+b)/2; return mid - val*(b-a)/2*1.6; } const [a,b]=lanesY.ped; return b-4 - val*(b-a-8); };
   g.strokeStyle=ink; g.globalAlpha=0.35; g.lineWidth=1;
@@ -2443,13 +2582,19 @@ function drDraw(){
   for (const k of d.ch){
     // the target: thick and faint, ahead of and behind the now line
     g.strokeStyle=DR_COL[k]; g.globalAlpha=0.3; g.lineWidth=10; g.lineCap="round"; g.lineJoin="round"; g.beginPath(); let first=true;
-    for (let tt=t-back; tt<=t+ahead; tt+=0.02){ const o=drTarget(d,tt); if (!o){ first=true; continue; } const px=X(tt), py=Y(k,o[k]); if (first){ g.moveTo(px,py); first=false; } else g.lineTo(px,py); }
+    for (let tt=t-back; tt<=t+ahead; tt+=0.02){ const o=drTarget(d,tt); if (!o || !shown(tt)){ first=true; continue; } const px=X(tt), py=Y(k,o[k]); if (first){ g.moveTo(px,py); first=false; } else g.lineTo(px,py); }
     g.stroke(); g.globalAlpha=1;
     // you: thin and solid, behind the now line
     g.lineWidth=2.5; g.beginPath(); first=true;
-    for (const p of D.log){ if (p.t<t-back) continue; const val=p.v[k]; if (!Number.isFinite(val)){ first=true; continue; } const px=X(p.t), py=Y(k,val); if (first){ g.moveTo(px,py); first=false; } else g.lineTo(px,py); }
+    for (const p of D.log){ if (p.t<t-back) continue; const val=p.v[k]; if (!Number.isFinite(val) || !shown(p.t)){ first=true; continue; } const px=X(p.t), py=Y(k,val); if (first){ g.moveTo(px,py); first=false; } else g.lineTo(px,py); }
     g.stroke();
-    if (Number.isFinite(v[k])){ g.fillStyle=DR_COL[k]; g.beginPath(); g.arc(X(t), Y(k,v[k]), 6, 0, 7); g.fill(); } }
+    if (Number.isFinite(v[k]) && shown(t)){ g.fillStyle=DR_COL[k]; g.beginPath(); g.arc(X(t), Y(k,v[k]), 6, 0, 7); g.fill(); } }
+  // eyes-closed drills: the number to press to, then (after you let go) how close you were
+  if (d.blind){ const i=Math.max(0, Math.min(d.reps-1, ri)), goal=d.blind[i], k=d.ch[0], col=DR_COL[k];
+    let txt = t<0 || ph<1 ? `Next: ${Math.round(goal*100)}%` : ph<3.5 ? `Eyes closed · ${Math.round(goal*100)}% · hold it` : "";
+    if (t>=0 && ph>=3.5){ const w=D.log.filter(p=>p.t>=i*d.rep+2.3 && p.t<i*d.rep+3.4 && Number.isFinite(p.v[k])).map(p=>p.v[k]);
+      if (w.length){ const y=w.reduce((a,b)=>a+b,0)/w.length, e=Math.round((y-goal)*100); txt=`${Math.round(goal*100)}% → you ${Math.round(y*100)}% (${e>0?"+":""}${e})`; } }
+    g.fillStyle=col; g.font="bold 28px system-ui, sans-serif"; g.textAlign="center"; g.fillText(txt, W*0.69, H*0.42); g.textAlign="left"; }
   g.fillStyle=ink; g.font="11px system-ui, sans-serif";
   if (lanesY.ped) g.fillText(pedals.map(k=>DR_NAME[k]).join(" · "), 8, lanesY.ped[0]+12);
   if (lanesY.steer) g.fillText("Steering: right up, left down", 8, lanesY.steer[0]+12);
@@ -2459,6 +2604,15 @@ function drFinish(){
   const D=DR.drill, d=D.d, L=D.log.filter(p=>p.g), rot=+PREFS.get("drillRot",540)||540, out=[], tips=[];
   const m=$("#drmsg");
   if (L.length<30){ if (m) m.innerHTML='<span class="warn">Too few readings: is this window in front, and are the controls set up?</span>'; return; }
+  if (d.blind){ const k=d.ch[0], res=d.blind.map((g,i)=>{ const w=L.filter(p=>p.t>=i*d.rep+2.3 && p.t<i*d.rep+3.4 && Number.isFinite(p.v[k])).map(p=>p.v[k]); return w.length?{g, y:w.reduce((a,b)=>a+b,0)/w.length}:null; }).filter(Boolean);
+    if (!res.length){ if (m) m.innerHTML='<span class="warn">No readings while you held the pedal.</span>'; return; }
+    const err=res.reduce((a,r)=>a+Math.abs(r.y-r.g),0)/res.length, bias=res.reduce((a,r)=>a+(r.y-r.g),0)/res.length;
+    for (const r of res){ const e=Math.round((r.y-r.g)*100); out.push(`${Math.round(r.g*100)}% → <b>${Math.round(r.y*100)}%</b> <span class="muted">(${e>0?"+":""}${e})</span>`); }
+    if (Math.abs(bias)>=0.04) tips.push(`On average ${Math.round(Math.abs(bias)*100)}% too ${bias>0?"much":"little"}: your foot ${bias>0?"presses harder":"presses softer"} than you think.`);
+    const lo=res.filter(r=>r.g<=0.25), loE=lo.length?lo.reduce((a,r)=>a+Math.abs(r.y-r.g),0)/lo.length:0;
+    if (loE>=0.05) tips.push(`The small numbers are off by ${Math.round(loE*100)}%. That's the range ${k==="brk"?"trail braking":"balancing the car mid-corner"} lives in: repeat those.`);
+    const worst=res.slice().sort((a,b)=>Math.abs(b.y-b.g)-Math.abs(a.y-a.g))[0]; if (Math.abs(worst.y-worst.g)>=0.08) tips.push(`Furthest off at ${Math.round(worst.g*100)}% (you pressed ${Math.round(worst.y*100)}%).`);
+    return drDone(d, Math.max(0, Math.round(100-err*300)), out, tips, " · "); }
   let tot=0, n=0;
   for (const k of d.ch){ const e=L.filter(p=>Number.isFinite(p.v[k])).map(p=>p.v[k]-p.g[k]); if (!e.length) continue;
     // steering targets are small fractions of the lock, so its misses count double
@@ -2481,9 +2635,31 @@ function drFinish(){
       const rise=reps.map(R=>{ const a=R.find(p=>p.v.brk>=0.1*pk), b=R.find(p=>p.v.brk>=0.9*pk); return a&&b? b.t-a.t : NaN; }).filter(Number.isFinite);
       if (rise.length && median(rise)>0.25) tips.push(`Brake: ${Math.round(median(rise)*1000)} ms to reach the peak. Aim for under 200 ms: a firmer first hit.`);
       const over=reps.map(R=>Math.max(0,...R.map(p=>p.v.brk||0))-pk); if (over.length && median(over)>0.06) tips.push(`Brake: over the peak by ${Math.round(median(over)*100)}%. In the car that's a lock-up.`); } }
-  const score=n?Math.round(tot/n):0, sc=drScores(); (sc[d.id]=sc[d.id]||[]).push({s:score, at:Date.now()}); sc[d.id]=sc[d.id].slice(-30); PREFS.set("drills", sc);
+  // drill-specific checks (the GitGud drills each train one thing; say how that one thing went)
+  const repsL=[...Array(d.reps).keys()].map(i=>L.filter(p=>p.t>=i*d.rep && p.t<(i+1)*d.rep).map(p=>({...p, tr:p.t-i*d.rep})));
+  const med=a=>{ a=a.filter(Number.isFinite); return a.length?median(a):NaN; };
+  if (d.id==="noCoast"){ const g=med(repsL.map(R=>{ const off=R.find(p=>p.tr>1.2 && (p.v.brk||0)<0.03), on=R.find(p=>p.tr>1.2 && (p.v.thr||0)>0.03); return off&&on ? on.tr-off.tr : NaN; }));
+    if (g>0.2) tips.unshift(`Coasting: ${Math.round(g*1000)} ms between brake off and throttle on. Aim for under 200 ms.`);
+    else if (g<-0.15) tips.unshift(`Overlap: the throttle came in ${Math.round(-g*1000)} ms before the brake was off.`);
+    else if (Number.isFinite(g)) tips.unshift(`Brake to throttle in ${Math.round(Math.max(0,g)*1000)} ms: no coasting.`); }
+  if (d.id==="freeze"){ const mv=med(repsL.map(R=>{ const w=R.filter(p=>p.tr>=1.8 && p.tr<3.3 && Number.isFinite(p.v.steer)).map(p=>Math.abs(p.v.steer)); return w.length>5 ? Math.max(...w)-Math.min(...w) : NaN; }));
+    if (mv*rot/2>=4) tips.unshift(`The wheel moved ${Math.round(mv*rot/2)}° while it should be frozen. One movement, then hold it still and let the brake do the work.`);
+    else if (Number.isFinite(mv)) tips.unshift(`Wheel frozen (within ${Math.round(mv*rot/2)}°) while the brake tapered.`); }
+  if (["bhg","noCoast","freeze","thrRamp"].includes(d.id)){ let bad=0, tot2=0;
+    for (const R of repsL){ let mx=0, dip=false; for (const p of R){ const x=p.v.thr; if (!Number.isFinite(x)) continue; if (x>mx) mx=x; else if (mx>0.1 && mx<0.97 && mx-x>0.06) dip=true; } if (R.some(p=>(p.v.thr||0)>0.5)){ tot2++; if (dip) bad++; } }
+    if (bad) tips.unshift(`The throttle went back down in ${bad} of ${tot2} reps: one press, 0 to 100, only rising.`); }
+  if (d.id==="lift"){ const lo=med(repsL.map(R=>{ const w=R.filter(p=>p.tr>=1.3 && p.tr<2.0 && Number.isFinite(p.v.thr)).map(p=>p.v.thr); return w.length?Math.min(...w):NaN; }));
+    if (lo<0.85) tips.unshift(`You lifted to ${Math.round(lo*100)}%: keep it a small lift, 90–95%.`); else if (lo>0.97) tips.unshift("Barely a lift: aim for 90–95%."); else if (Number.isFinite(lo)) tips.unshift(`Lift to ${Math.round(lo*100)}%: right in the window.`); }
+  if (d.id==="parked" || d.id==="shapes"){ const R0=d.id==="parked"?repsL:repsL.filter((_,i)=>i%2===0), a=d.id==="parked"?[3.9,4.9]:[3.55,3.8];
+    const tail=med(R0.map(R=>{ const w=R.filter(p=>p.tr>=a[0] && p.tr<a[1] && Number.isFinite(p.v.brk)).map(p=>p.v.brk); return w.length?w.reduce((x,y)=>x+y,0)/w.length:NaN; })), drop=R0.filter(R=>R.some(p=>p.tr>=a[0] && p.tr<a[1] && (p.v.brk||0)<0.005)).length;
+    if (drop) tips.unshift(`You let go of the tail in ${drop} rep${drop>1?"s":""}: keep a light, active press to the end.`);
+    else if (Number.isFinite(tail)) tips.unshift(`Tail held at ${(tail*100).toFixed(1)}%${tail*100>4?": lighter, the target is 2%":tail*100<1?": a touch more, the target is 2%":", right on the 2% target"}.`); }
+  return drDone(d, n?Math.round(tot/n):0, out, tips, " · ");
+}
+function drDone(d, score, out, tips, sep){
+  const m=$("#drmsg"), sc=drScores(); (sc[d.id]=sc[d.id]||[]).push({s:score, at:Date.now()}); sc[d.id]=sc[d.id].slice(-30); PREFS.set("drills", sc);
   const h=sc[d.id], prev=h.length>1?h[h.length-2].s:null;
-  if (m) m.innerHTML=`<b>Score ${score}</b>${prev!=null?` <span class="muted">(last time ${prev})</span>`:""} · ${out.join(" · ")}<br>${tips.length?tips.slice(0,4).map(esc).join("<br>"):"Clean. Go again and aim higher."}
+  if (m) m.innerHTML=`<b>Score ${score}</b>${prev!=null?` <span class="muted">(last time ${prev})</span>`:""} · ${out.join(sep)}<br>${tips.length?tips.slice(0,4).map(esc).join("<br>"):"Clean. Go again and aim higher."}
     <div class="row" style="gap:8px;margin-top:8px"><button id="dragain" style="padding:3px 12px">Again</button></div>`;
   const ag=$("#dragain"); if (ag) ag.onclick=()=>drStart(d);
 }
@@ -5304,13 +5480,17 @@ function bottomHTML(run, A){
 // here this season (Bono's memory) and this run. Over the limit = tyres sliding: front pushing, rear stepping out, locking, wheelspin.
 function learnedEnv(run){
   if (!LEARN) return null; const trk=learnTrackOf(run), out=[];
-  for (const r of Object.values(LEARN)) if (r.car===run.carPath && r.track===trk && r.env && r.date>=LEARN_CUTOFF && r.laps>=MIN_LAPS) r.env.forEach((v,k)=>{ if (v!=null) out[k]=Math.max(out[k]??0, v); });
+  for (const r of Object.values(LEARN)) if (r.car===run.carPath && r.track===trk && r.env && r.envV===2 && r.date>=LEARN_CUTOFF && r.laps>=MIN_LAPS) r.env.forEach((v,k)=>{ if (v!=null) out[k]=Math.max(out[k]??0, v); });
   return out.length ? out : null;
 }
 function ownEnv(run, A){
   const ch=run.ch, B={}; if (!ch.LongAccel) return null;
-  for (const j of A.idx){ const v=ch.Speed[j]*3.6, k=Math.min(30, Math.floor(v/10)); (B[k]=B[k]||[]).push(Math.hypot(ch.LatAccel[j], ch.LongAccel[j])/G); }
-  const env=[]; for (let k=0;k<=30;k++) env[k] = B[k] && B[k].length>40 ? +pct(B[k],0.98).toFixed(3) : null;
+  // only where the car is working the tyres: inside the corners (braking, turning, exit) and above 0.3 g. Straights used to count too,
+  // which pulled a fast band's reference down to straight-line g, so a fast corner read 120%+ without sliding.
+  let secs=[]; try { secs=cornerSections(run, A)||[]; } catch(e){}
+  const inCorner = p => !secs.length || secs.some(s=>p>=s.b[0] && p<s.b[3]);
+  for (const j of A.idx){ const g=Math.hypot(ch.LatAccel[j], ch.LongAccel[j])/G; if (g<0.3 || !inCorner(ch.LapDistPct[j])) continue; const v=ch.Speed[j]*3.6, k=Math.min(30, Math.floor(v/10)); (B[k]=B[k]||[]).push(g); }
+  const env=[]; for (let k=0;k<=30;k++) env[k] = B[k] && B[k].length>25 ? +pct(B[k],0.98).toFixed(3) : null;
   return env;
 }
 function limitCorners(run, A){
@@ -5350,7 +5530,7 @@ function limitHTML(run, A){
   return `<section><h2>Driving to the limit <small>how much of the car's grip you use in each corner (clean laps)</small></h2>
    <p class="summary">${U.length?`Grip left at ${U.join(", ")}. `:""}${O.length?`Over the limit (tyres sliding) at ${O.join(", ")}. `:""}${!U.length&&!O.length?"You're using the grip the car has in every corner.":""}</p>
    <div class="tablewrap"><table><tr><th>Corner</th><th>Where</th><th>Grip used</th><th>Verdict</th><th>What to do</th></tr>
-    ${R.rows.map(r=>`<tr><td>T${r.n}</td><td>${fmt(r.at/1000,2)} km</td><td><span style="display:inline-block;width:60px;height:7px;border-radius:4px;background:rgba(127,127,127,.25);vertical-align:middle;margin-right:6px"><span style="display:block;height:100%;width:${Math.min(100,r.use*100)}%;border-radius:4px;background:${r.verdict==="over"?"var(--bad)":r.verdict==="at"?"var(--good)":"var(--us)"}"></span></span>${Math.round(r.use*100)}%</td>
+    ${R.rows.map(r=>`<tr><td>T${r.n}</td><td>${fmt(r.at/1000,2)} km</td><td><span style="display:inline-block;width:60px;height:7px;border-radius:4px;background:rgba(127,127,127,.25);vertical-align:middle;margin-right:6px"><span style="display:block;height:100%;width:${Math.min(100,r.use*100)}%;border-radius:4px;background:${r.verdict==="over"?"var(--bad)":r.verdict==="at"?"var(--good)":"var(--us)"}"></span></span>${Math.round(Math.min(1,r.use)*100)}%</td>
       <td>${lbl(r)}</td><td style="font-size:12px">${LIMIT_TIP[r.verdict==="over"?r.why:r.verdict]}</td></tr>`).join("")}</table></div>
    <p class="muted" style="font-size:12px">Grip used = cornering and braking g together, against the most this car has made at that speed ${R.learned?"on your clean laps here this season (remembered) and this run":"in this run"}. Under 92% = grip left; over the limit = the tyres slide (front pushing, rear stepping out, locking or wheelspin) on at least 40% of laps. The envelope only knows what you've reached on good laps, so it gets sharper the more you drive.</p>
   </section>`;
@@ -5853,7 +6033,7 @@ function learnRecord(run, A, opts){
     bal:{entry:learnPhase(A,"entry"), mid:learnPhase(A,"mid"), exit:learnPhase(A,"exit"), slow:num(A.lowSpeed&&A.lowSpeed.med), fast:num(A.highSpeed&&A.highSpeed.med)},
     ...(run.feel?{feel:run.feel, feelDrv:Object.fromEntries(["entry","mid","exit"].filter(k=>run.feel[k]==="us").map(k=>{ const X=feelCheck(run,A,k); return [k, X?+X.share.toFixed(2):0]; }))}:{}),   // how you said it felt, and how much of the understeer was driving
     slides:num(A.events.length/A.rep.length), trackT:parseFloat(wi.TrackSurfaceTemp)||null, airT:parseFloat(wi.TrackAirTemp)||null,
-    fuel:num(A.fuelPerLap), outFuel:num(A.outLapInfo && A.outLapInfo.fuel), setup, live:!!run.live, env:ownEnv(run, A), tOff:num(A.tOff), aero:aeroPoint(run, A),
+    fuel:num(A.fuelPerLap), outFuel:num(A.outLapInfo && A.outLapInfo.fuel), setup, live:!!run.live, env:ownEnv(run, A), envV:2, tOff:num(A.tOff), aero:aeroPoint(run, A),
     // tyre temperature (garage-equivalent), hot and starting pressures, and tread used: for the temperature and wear models
     tyreT: A.tw ? {F:num(A.tw.front), R:num(A.tw.rear), sPF:num(parseFloat((SET.press(run,"leftfront")||{}).raw)), sPR:num(parseFloat((SET.press(run,"leftrear")||{}).raw)),
       pF: A.endTyres && A.endTyres.t.LF ? num((A.endTyres.t.LF.hot+A.endTyres.t.RF.hot)/2) : null} : null,
