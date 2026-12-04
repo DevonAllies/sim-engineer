@@ -69,7 +69,7 @@ let edit=false;
 if (window.se) window.se.onEditMode(on => { edit=on; document.body.classList.toggle("edit", on); });
 
 // ---------- data ----------
-const WANT = ["TrackWetness","WeatherDeclaredWet","Precipitation","SessionTime","SessionTimeRemain","SessionLapsRemainEx","FuelLevel","Lap","LapDistPct","OnPitRoad","IsOnTrack","PlayerCarInPitStall","Speed"];
+const WANT = ["PlayerTireCompound","TrackWetness","WeatherDeclaredWet","Precipitation","SessionTime","SessionTimeRemain","SessionLapsRemainEx","FuelLevel","Lap","LapDistPct","OnPitRoad","IsOnTrack","PlayerCarInPitStall","Speed"];
 const TYPES = {0:"getUint8",1:"getUint8",2:"getInt32",3:"getUint32",4:"getFloat32",5:"getFloat64"};
 const cstr = b => { let s=""; for (const x of b){ if(!x) break; s+=String.fromCharCode(x);} return s; };
 function parseMeta(buf){
@@ -84,7 +84,8 @@ function parseMeta(buf){
   const idx=(y.match(/DriverCarIdx:\s*(\d+)/)||[])[1]; let car="";
   if (idx!==undefined){ const m=y.match(new RegExp("\\n\\s*- CarIdx:\\s*"+idx+"\\s*\\n[\\s\\S]*?CarPath:\\s*(\\S+)")); if (m) car=m[1]; }
   const trackId = ((y.match(/TrackID:\s*(\d+)/)||[])[1]) || "";
-  return {vars, bufLen, tank, tread, treadSig: JSON.stringify(tread), car, trackId};
+  const tires={}; for (const m of (y.match(/DriverTires:[\s\S]*?(?=\n\w|$)/)||[""])[0].matchAll(/TireIndex:\s*(\d+)\s*\n\s*TireCompoundType:\s*"?([^"\n]+)/g)) tires[+m[1]]=m[2].trim();
+  return {vars, bufLen, tank, tread, treadSig: JSON.stringify(tread), car, trackId, tires};
 }
 function decode(dv,p,vars){ const s={}; for (const k of WANT){ const v=vars[k]; if (v && v.count===1) s[k]=dv[TYPES[v.type]](p+v.off,true); } return s; }
 
@@ -155,7 +156,18 @@ const say = (text, pri=1) => { if (window.se && window.se.radioSay) window.se.ra
 const WETN=["","dry","mostly dry","very lightly wet","lightly wet","moderately wet","very wet","extremely wet"];
 const WX={lvl:-1, said:-1, t:0};
 const wetLevel = s => { const wn=+s.TrackWetness||0, rain=+s.Precipitation||0; return s.WeatherDeclaredWet || wn>=4 ? 2 : (wn===3 || rain>0.05) ? 1 : wn>0 ? 0 : -1; };
-function wetWatch(s){ const l=wetLevel(s), now=+s.SessionTime||0; if (l<0) return;
+// wets or slicks: from what track wetness wet tyres are quicker in this car (learned from your stints on both, in the app)
+let XO=null, XO_CAR="", XO_SAID="", XO_T=0;
+function crossWatch(s){ const car=ST.meta&&ST.meta.car; if (!car) return;
+  if (car!==XO_CAR){ XO_CAR=car; XO=null; if (window.se && window.se.learnKvGet) window.se.learnKvGet("tyres", "crossover|"+car).then(v=>{ if (v && v.lvl>0) XO=v; }).catch(()=>{}); }
+  if (!XO || !s.IsOnTrack) return; const wn=+s.TrackWetness||0; if (!wn) return;
+  const t=ST.meta.tires&&ST.meta.tires[+s.PlayerTireCompound], onWets=!!t && /wet|rain|inter/i.test(t);
+  const want = wn>=XO.lvl ? "wets" : "slicks", now=+s.SessionTime||0;
+  if ((want==="wets")===onWets){ XO_T=0; XO_SAID=""; return; }   // on the right tyres
+  if (!XO_T) XO_T=now; if (now-XO_T<30 || XO_SAID===want) return;   // the same for 30 s before a call
+  XO_SAID=want; say(want==="wets" ? `Track's ${WETN[wn]} now. From your laps, wets are quicker from ${XO.name}. Box for wets.`
+    : `Track's down to ${WETN[wn]}. From your laps, slicks are quicker below ${XO.name}. Box for slicks when you can.`, 2); }
+function wetWatch(s){ crossWatch(s); const l=wetLevel(s), now=+s.SessionTime||0; if (l<0) return;
   if (l!==WX.lvl){ WX.lvl=l; WX.t=now; return; }
   if (l===WX.said || now-WX.t<20) return;   // the same for 20 s, so a flicker isn't called
   const first=WX.said<0; WX.said=l; if (first && l===0) return;   // a dry track at the start needs no call

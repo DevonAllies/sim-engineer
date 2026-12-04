@@ -128,7 +128,7 @@ function word(el, a, minN=20){
 }
 
 // ---------- iRacing data ----------
-const WANT = ["TrackWetness","WeatherDeclaredWet","Precipitation","PlayerTrackSurface","PlayerTrackSurfaceMaterial","SessionTime","ThrottleRaw","Speed","SteeringWheelAngle","YawRate","LatAccel","Brake","Throttle","Lap","LapDist","LapDistPct","OnPitRoad","IsOnTrack","PlayerCarInPitStall","BrakeABSactive","VertAccel","LFspeed","RFspeed","LRspeed","RRspeed",
+const WANT = ["PlayerTireCompound","TrackWetness","WeatherDeclaredWet","Precipitation","PlayerTrackSurface","PlayerTrackSurfaceMaterial","SessionTime","ThrottleRaw","Speed","SteeringWheelAngle","YawRate","LatAccel","Brake","Throttle","Lap","LapDist","LapDistPct","OnPitRoad","IsOnTrack","PlayerCarInPitStall","BrakeABSactive","VertAccel","LFspeed","RFspeed","LRspeed","RRspeed",
   "LFrideHeight","RFrideHeight","LRrideHeight","RRrideHeight","CFSRrideHeight","dcBrakeBias","dcTractionControl","dcABS",
   "LFpressure","RFpressure","LRpressure","RRpressure",
   "LFtempL","LFtempM","LFtempR","RFtempL","RFtempM","RFtempR","LRtempL","LRtempM","LRtempR","RRtempL","RRtempM","RRtempR"];
@@ -158,7 +158,9 @@ function parseMeta(buf){
   const names={}; for (const m of yaml.matchAll(/- CarIdx:\s*(\d+)\s*\n\s*UserName:\s*([^\n]+)/g)) names[+m[1]]=m[2].trim();
   const trackL = (parseFloat((yaml.match(/TrackLength:\s*([\d.]+)/)||[])[1])||0)*1000;
   const trackId = ((yaml.match(/TrackID:\s*(\d+)/)||[])[1]) || ((yaml.match(/TrackName:\s*([^\n]+)/)||[])[1]||"").trim();
-  return {trackId, trackL, vars, bufLen, car, carName, garage, garageSig: JSON.stringify(garage), stat, me: idx!==undefined? +idx : -1, names};
+  const Y=yaml;
+  const tires={}; for (const m of (Y.match(/DriverTires:[\s\S]*?(?=\n\w|$)/)||[""])[0].matchAll(/TireIndex:\s*(\d+)\s*\n\s*TireCompoundType:\s*"?([^"\n]+)/g)) tires[+m[1]]=m[2].trim();
+  return {tires, trackId, trackL, vars, bufLen, car, carName, garage, garageSig: JSON.stringify(garage), stat, me: idx!==undefined? +idx : -1, names};
 }
 function decode(dv,p,vars){ const s={}; for (const k of WANT){ const v=vars[k]; if (v && v.count===1) s[k]=dv[TYPES[v.type]](p+v.off,true); } return s; }
 
@@ -303,9 +305,23 @@ function pedalAdvice(rec, ref){
   }
   return out;
 }
-const refKey = () => ST.meta && ST.meta.car && ST.meta.trackId ? ST.meta.car+"|"+ST.meta.trackId : "";
+const refKey = () => ST.meta && ST.meta.car && ST.meta.trackId ? ST.meta.car+"|"+ST.meta.trackId+surfSuffix() : "";
+// wet or dry: the track (declared wet, or lightly wet and wetter) or wet / intermediate tyres on the car. Your saved best lap and
+// corner memory are kept apart for each, so a wet lap is never compared with a dry one. A change has to last 20 s.
+let SURF="", SURF_T=0;
+const wetTyres = s => { const t=ST.meta&&ST.meta.tires&&ST.meta.tires[+s.PlayerTireCompound]; return !!t && /wet|rain|inter/i.test(t); };
+const surfSuffix = () => SURF==="wet" ? "|wet" : "";
+function surfCheck(s){ const k=(s.WeatherDeclaredWet || (+s.TrackWetness||0)>=4 || wetTyres(s)) ? "wet" : "dry", now=+s.SessionTime||0;
+  if (!SURF){ SURF=k; if (k==="wet") onSurface(); return; }
+  if (k===SURF){ SURF_T=0; return; } if (!SURF_T) SURF_T=now; if (now-SURF_T<20) return;
+  if (typeof offSurface==="function") offSurface();   // save what belongs to the old conditions first
+  SURF=k; SURF_T=0; onSurface(); }
+// the track went wet (or dry): this session's best and the saved best are from the other conditions, so start again from the saved one for these
+function onSurface(){ ST.ref=null; ST.refTrace=null; ST.refStored=false; ST.best=Infinity; ST.refBest=undefined; loadStoredRef(); }
+
 // your saved best lap at this track: used as the reference from the first flying lap, until you set a best lap this session
 function loadStoredRef(){
+  loadTyreWin();
   const k=refKey(), g=ST.gen; if (!k || !window.se || !window.se.learnRefGet) return;
   window.se.learnRefGet(k).then(r=>{ if (!r || g!==ST.gen || ST.ref || !Array.isArray(r.corners) || r.corners.length<3) return;
     ST.ref=r.corners; ST.refTrace=(r.trace||[]).map(v=>v==null?undefined:v); ST.refStored=true; ST.refBest=r.best;
@@ -383,7 +399,7 @@ function endLap(){
 }
 function addSample(s){
   const car = CARS[ST.meta.car] || {wb:2.65};
-  ST.last = s; wetWatch(s);
+  ST.last = s; wetWatch(s); surfCheck(s);
   if (ST.lap!==null && s.Lap!==ST.lap) endLap();
   ST.lap = s.Lap;
   if (!s.IsOnTrack || s.OnPitRoad){ if (s.OnPitRoad){ ST.cur.valid=false; ST.outLap=true; } return; }   // in/out laps don't count
@@ -471,8 +487,13 @@ function verdict(t, avg){
   return `<span class="${cam[1]}">${cam[0]}</span> · <span class="${pre[1]}">${pre[0]}</span>`;
 }
 // working window (80–95°C on the garage reading; the corner-averaged live temps read ~22°C cooler, so they're shifted)
+// the tyre window: the one measured on your laps for these tyres (wet tyres and slicks apart), else a generic one for them
+const TWL={};
+function loadTyreWin(){ const car=ST.meta&&ST.meta.car; if (!car || !window.se || !window.se.learnKvGet) return;
+  for (const set of ["dry tyres","wet tyres"]) window.se.learnKvGet("tyres", `win|${car}|${set}`).then(v=>{ if (v && v.lo>0 && v.hi>v.lo) TWL[set]=v; }).catch(()=>{}); }
 function tyreWin(R){
-  const off = R.src==="garage reading" ? 0 : 22, lo=80, hi=95, ax = cs => { const v=cs.map(c=>R.t[c]).filter(Boolean).map(t=>(t.inner+t.mid+t.outer)/3+off); return v.length ? v.reduce((a,b)=>a+b,0)/v.length : NaN; };
+  const set = ST.last && wetTyres(ST.last) ? "wet tyres" : "dry tyres", L=TWL[set];
+  const off = R.src==="garage reading" ? 0 : 22, lo=L?L.lo:set==="wet tyres"?60:80, hi=L?L.hi:set==="wet tyres"?80:95, ax = cs => { const v=cs.map(c=>R.t[c]).filter(Boolean).map(t=>(t.inner+t.mid+t.outer)/3+off); return v.length ? v.reduce((a,b)=>a+b,0)/v.length : NaN; };
   const word = v => !Number.isFinite(v) ? "–" : v<lo-2 ? `<span class="c1">cold (${Math.round(v)}°)</span>` : v>hi+2 ? `<span class="warn">hot (${Math.round(v)}°)</span>` : `<span class="ok">in window</span>`;
   const f=ax(["LF","RF"]), r=ax(["LR","RR"]);
   return {f:word(f), r:word(r), fv:f, rv:r, lo, hi};

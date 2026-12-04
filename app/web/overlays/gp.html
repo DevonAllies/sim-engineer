@@ -48,7 +48,7 @@ let edit=false;
 if (window.se) window.se.onEditMode(on => { edit=on; document.body.classList.toggle("edit", on); });
 
 // ---------- data ----------
-const WANT = ["TrackWetness","WeatherDeclaredWet","Precipitation","LatAccel","LongAccel","YawRate","LFspeed","RFspeed","LRspeed","RRspeed","PlayerTrackSurface","SessionTime","Speed","Brake","Throttle","SteeringWheelAngle","Lap","LapDist","LapDistPct","OnPitRoad","IsOnTrack","PlayerCarInPitStall"];
+const WANT = ["PlayerTireCompound","TrackWetness","WeatherDeclaredWet","Precipitation","LatAccel","LongAccel","YawRate","LFspeed","RFspeed","LRspeed","RRspeed","PlayerTrackSurface","SessionTime","Speed","Brake","Throttle","SteeringWheelAngle","Lap","LapDist","LapDistPct","OnPitRoad","IsOnTrack","PlayerCarInPitStall"];
 const TYPES = {0:"getUint8",1:"getUint8",2:"getInt32",3:"getUint32",4:"getFloat32",5:"getFloat64"};
 const cstr = b => { let s=""; for (const x of b){ if(!x) break; s+=String.fromCharCode(x);} return s; };
 function parseMeta(buf){
@@ -64,7 +64,9 @@ function parseMeta(buf){
   // iRacing's sectors (split points)
   const si=y.indexOf("SplitTimeInfo:"), sectors=si<0?[]:[...y.slice(si, si+4000).matchAll(/SectorStartPct:\s*([\d.]+)/g)].map(m=>parseFloat(m[1])).filter(v=>v>=0&&v<1).sort((a,b)=>a-b);
   if (!sectors.length || sectors[0]>0.001) sectors.unshift(0);
-  return {vars, bufLen, car, trackId, trackL, names, sectors, me: idx!==undefined ? +idx : -1};
+  const Y=y;
+  const tires={}; for (const m of (Y.match(/DriverTires:[\s\S]*?(?=\n\w|$)/)||[""])[0].matchAll(/TireIndex:\s*(\d+)\s*\n\s*TireCompoundType:\s*"?([^"\n]+)/g)) tires[+m[1]]=m[2].trim();
+  return {tires, vars, bufLen, car, trackId, trackL, names, sectors, me: idx!==undefined ? +idx : -1};
 }
 function decode(dv,p,vars){ const s={}; for (const k of WANT){ const v=vars[k]; if (v && v.count===1) s[k]=dv[TYPES[v.type]](p+v.off,true); } return s; }
 
@@ -74,7 +76,7 @@ const newLap = () => ({n:[], v:[], b:[], t:[], s:[], tm:[], g:[], fs:[], rs:[], 
 const ST = { envS:[], envL:null, envC:null, sgn:[0,0], K:null, Kstored:false, ratios:[], wb:2.65, gen:null, si:null, next:-120, meta:null, last:null, lap:null, lapT0:null, cur:newLap(), connected:false,
   ref:null, refSrc:"", refBest:Infinity, best:Infinity, corners:null, names:null, hist:null, histDirty:false, msg:null, outLap:true };
 function addSample(s){
-  ST.last = s; wetWatch(s);
+  ST.last = s; wetWatch(s); surfCheck(s);
   if (ST.lap!==null && s.Lap!==ST.lap) endLap(s);
   ST.lap = s.Lap;
   if (!s.IsOnTrack || s.OnPitRoad){ ST.cur.valid=false; if (s.OnPitRoad) ST.outLap=true; return; }
@@ -249,7 +251,21 @@ function focus(){
   return {nm:best.nm, avg:best.avg, laps:best.h.laps, issue: iss ? `${ISSUE[iss[0]]} (${iss[1]} of ${best.h.laps} laps)` : "", sd,
     vsClass: best.h.vsClassN ? best.h.vsClass/best.h.vsClassN : NaN};
 }
-const key = () => ST.meta && ST.meta.car && ST.meta.trackId ? ST.meta.car+"|"+ST.meta.trackId : "";
+const key = () => ST.meta && ST.meta.car && ST.meta.trackId ? ST.meta.car+"|"+ST.meta.trackId+surfSuffix() : "";
+// wet or dry: the track (declared wet, or lightly wet and wetter) or wet / intermediate tyres on the car. Your saved best lap and
+// corner memory are kept apart for each, so a wet lap is never compared with a dry one. A change has to last 20 s.
+let SURF="", SURF_T=0;
+const wetTyres = s => { const t=ST.meta&&ST.meta.tires&&ST.meta.tires[+s.PlayerTireCompound]; return !!t && /wet|rain|inter/i.test(t); };
+const surfSuffix = () => SURF==="wet" ? "|wet" : "";
+function surfCheck(s){ const k=(s.WeatherDeclaredWet || (+s.TrackWetness||0)>=4 || wetTyres(s)) ? "wet" : "dry", now=+s.SessionTime||0;
+  if (!SURF){ SURF=k; if (k==="wet") onSurface(); return; }
+  if (k===SURF){ SURF_T=0; return; } if (!SURF_T) SURF_T=now; if (now-SURF_T<20) return;
+  if (typeof offSurface==="function") offSurface();   // save what belongs to the old conditions first
+  SURF=k; SURF_T=0; onSurface(); }
+// the track went wet (or dry): the reference lap, the corner history and the grip limit all start again for these conditions
+const offSurface = () => saveHist();
+function onSurface(){ ST.ref=null; ST.refSrc=""; ST.refBest=Infinity; ST.best=Infinity; ST.hist=null; ST.envS=[]; ST.envL=null; ST.envC=null; loadMemory(); }
+
 function saveHist(){ if (!ST.histDirty || !key() || !window.se || !window.se.learnKvPut) return; ST.histDirty=false; ST.hist.date=Date.now(); window.se.learnKvPut("gp", key(), ST.hist); }
 // Bono's memory: your saved best lap here (with your inputs) and GP's corner history
 function loadMemory(){

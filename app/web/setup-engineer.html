@@ -1038,14 +1038,18 @@ function garageFresh(run){
 function learnedOffset(run){ if (!LEARN) return null; const v=Object.values(LEARN).filter(r=>r.car===run.carPath && Number.isFinite(r.tOff)).map(r=>r.tOff); return v.length ? median(v) : null; }
 function tyreWindow(run, A, S){
   const T=A.endTyres; if (!T) return null;
-  let lo=+S.tyreLo||80, hi=+S.tyreHi||95;
+  // wet tyres work much cooler than slicks: until their own window is measured, a rough generic one for them
+  const wetT=tyreSet(wetOf(run).compound)==="wet tyres";
+  let lo=wetT?60:(+S.tyreLo||80), hi=wetT?80:(+S.tyreHi||95);
   let off=0, how="garage reading";
   if (T.avg){ const g=garageFresh(run);
     if (g){ const d=Object.keys(g).filter(c=>T.t[c]).map(c=>((g[c].inner+g[c].mid+g[c].outer)-(T.t[c].inner+T.t[c].mid+T.t[c].outer))/3); off=median(d); A.tOff=off; how="garage-equivalent, gap measured this stint"; }
     else { const L=learnedOffset(run); off = L!=null ? L : 22; how = L!=null ? "garage-equivalent, gap remembered from your stints" : "garage-equivalent, estimated (+22°C)"; } }
   // the window this car's tyres actually work in, measured from grip against temperature (your laps, same dry / wet conditions): replaces the generic one once it's sure
   let measured=null; try { measured=measuredWindow(run, A, off); } catch(e){}
-  const generic={lo, hi}; if (measured && measured.sure){ lo=measured.lo; hi=measured.hi; }
+  const generic={lo, hi}; if (measured && measured.sure){ lo=measured.lo; hi=measured.hi;
+    // kept for the overlays (Bono's stint report), per car and tyre type
+    const k=`win|${run.carPath}|${tyreSet(wetOf(run).compound)}`, v=JSON.stringify([lo,hi]); if (TYRE_KV[k]!==v && window.se && window.se.learnKvPut){ TYRE_KV[k]=v; window.se.learnKvPut("tyres", k, {lo, hi, peak:measured.peak, n:measured.n, date:Date.now()}).catch(()=>{}); } }
   const tyres={}; for (const [c,t] of Object.entries(T.t)){ const eq=(t.inner+t.mid+t.outer)/3+off; tyres[c]={eq, state: eq<lo-2?"cold":eq>hi+2?"hot":"ok"}; }
   const ax = cs => { const v=cs.filter(c=>tyres[c]).map(c=>tyres[c].eq); return v.length ? v.reduce((a,b)=>a+b,0)/v.length : NaN; };
   return {lo, hi, off, how, tyres, front:ax(["LF","RF"]), rear:ax(["LR","RR"]), measured, generic};
@@ -6453,7 +6457,7 @@ PREFS.load().then(()=>{   // your saved choices
   PREFS_LOADED=true; migrateTargets();
   runs.forEach(x=>x.A=null); if (runs.length) rerender();
 });
-learnStore.load().then(async d=>{ LEARN=d||{}; await learnSettings(); LEARN_VER++; migrateTargets(); if (runs.length) rerender();
+learnStore.load().then(async d=>{ LEARN=d||{}; try { for (const c of new Set(Object.values(LEARN).filter(r=>r.wet).map(r=>r.car))) crossoverOf(c); } catch(e){} await learnSettings(); LEARN_VER++; migrateTargets(); if (runs.length) rerender();
   if (window.se){ setTimeout(()=>learnScan(), 20000);   // new recordings are learned automatically a little after the app starts
     setInterval(()=>{ if (!(LIVE.latest && LIVE.latest.IsOnTrack)) learnScan(); }, 5*60000); }   // ...and every 5 minutes while you're not on track
 });
@@ -8672,8 +8676,31 @@ function wetOf(run){
   const compound=(t&&t.TireCompoundType) || (stype&&stype.raw.trim()) || "Dry";
   const wet=/wet|rain|inter/i.test(compound) || decl>0.5 || wn>=4;
   return run._wet={wet:!!wet, compound:String(compound), wetness:Number.isFinite(wn)?WETNESS[Math.round(wn)]||"":"", key:wet?"wet":"dry"}; }
-const sameSurface = (r, run) => (r.wet?"wet":"dry")===wetOf(run).key;   // a remembered stint driven in the same conditions as this one
-const wetNote = run => { const W=wetOf(run); return W.wet ? `<div class="sugg p2" style="margin:0 0 8px"><h3>Wet session${W.wetness?` (track ${esc(W.wetness)})`:""} · ${esc(W.compound)} tyres</h3><p style="margin:4px 0 0"><b>What the rain does:</b> less grip everywhere, most on the brakes, the kerbs and the painted lines; the car pushes on entry and steps out on the power, and less load goes through the tyres, so they run cooler. <b>Setup for the wet:</b> softer anti-roll bars and springs, more rear wing, a bit more ride height, brake bias a click or two rearward. <b>Driving:</b> brake earlier and softer, keep off the kerbs and painted lines, try a line off the rubbered racing line, smooth on the throttle.</p><p style="margin:4px 0 0">Tyre models, windows and the setup learning use your wet stints only. ${Object.values(LEARN||{}).some(r=>r.wet&&r.car===run.carPath)?"":"This is your first wet stint in this car: it's learning, so the numbers firm up after a few wet stints."}</p></div>` : ""; };
+// which tyres: wet (and intermediate) tyres learn apart from slicks, even on the same track: their own temperatures, grip and wear
+function tyreSet(c){ return /wet|rain|inter/i.test(String(c||"")) ? "wet tyres" : "dry tyres"; }
+const TYRE_KV={};
+// a remembered stint driven in the same conditions as this one: wet or dry track, and the same kind of tyres
+const sameSurface = (r, run) => { const W=wetOf(run); return (r.wet?"wet":"dry")===W.key && tyreSet(r.compound)===tyreSet(W.compound); };
+// the crossover: from what track wetness wet tyres are quicker than slicks in this car, from your stints on both at the same
+// wetness at the same track (lap time on wet tyres against slicks, matched track by track, then pooled over tracks)
+function crossoverOf(car){
+  const by={};
+  for (const r of Object.values(LEARN||{})){ if (r.car!==car || !(r.laps>=2) || !Number.isFinite(r.med) || r.historic) continue;
+    const lvl=WETNESS.indexOf(r.wetness||""); if (lvl<1) continue;
+    const b=by[r.track+"|"+lvl]||(by[r.track+"|"+lvl]={lvl, dry:[], wet:[]}); (tyreSet(r.compound)==="wet tyres"?b.wet:b.dry).push(r.med); }
+  const lv={}; for (const b of Object.values(by)) if (b.dry.length && b.wet.length) (lv[b.lvl]=lv[b.lvl]||[]).push(median(b.wet)/median(b.dry)-1);
+  const rows=Object.entries(lv).map(([l,a])=>({lvl:+l, name:WETNESS[+l], d:median(a), n:a.length})).sort((a,b)=>a.lvl-b.lvl);
+  const x=rows.find(r=>r.d<0), y=[...rows].reverse().find(r=>r.d>=0 && (!x || r.lvl<x.lvl));
+  const out={rows, lvl:x?x.lvl:null, name:x?x.name:"", slickTo:y?y.name:"", tested:[...new Set(Object.values(by).map(b=>b.lvl))].sort((a,b)=>a-b).map(l=>WETNESS[l])};
+  const k="crossover|"+car, v=JSON.stringify([out.lvl, rows.length]); if (TYRE_KV[k]!==v && window.se && window.se.learnKvPut){ TYRE_KV[k]=v; window.se.learnKvPut("tyres", k, {lvl:out.lvl, name:out.name, slickTo:out.slickTo, rows, date:Date.now()}).catch(()=>{}); }
+  return out; }
+function crossoverHTML(run){
+  const X=crossoverOf(run.carPath), pc=d=>`${d<0?"−":"+"}${Math.abs(d*100).toFixed(1)}%`;
+  return `<p style="margin:4px 0 0"><b>Wets or slicks:</b> ${X.lvl!=null ? `wet tyres are quicker from <b>${esc(X.name)}</b>${X.slickTo?` (slicks still quicker at ${esc(X.slickTo)})`:""} in this car, from your stints on both.`
+    : X.rows.length ? `slicks were quicker at every wetness you've tried both at (${X.rows.map(r=>`${esc(r.name)} ${pc(r.d)} on wets`).join(", ")}): the crossover is wetter than that.`
+    : `not measured yet. It needs stints on slicks and on wet tyres at the same track wetness (a few laps each, same track); then it shows here and Hanna calls it on the radio.`}
+    ${X.rows.length?` <span class="muted" style="font-size:12px">Lap time on wets against slicks: ${X.rows.map(r=>`${esc(r.name)} ${pc(r.d)}`).join(" · ")}.</span>`:""}</p>`; }
+const wetNote = run => { const W=wetOf(run); return W.wet ? `<div class="sugg p2" style="margin:0 0 8px"><h3>Wet session${W.wetness?` (track ${esc(W.wetness)})`:""} · ${esc(W.compound)} tyres</h3><p style="margin:4px 0 0"><b>What the rain does:</b> less grip everywhere, most on the brakes, the kerbs and the painted lines; the car pushes on entry and steps out on the power, and less load goes through the tyres, so they run cooler. <b>Setup for the wet:</b> softer anti-roll bars and springs, more rear wing, a bit more ride height, brake bias a click or two rearward. <b>Driving:</b> brake earlier and softer, keep off the kerbs and painted lines, try a line off the rubbered racing line, smooth on the throttle.</p><p style="margin:4px 0 0">Tyre models, windows and the setup learning use your stints in the same conditions only: wet track or dry, and ${esc(tyreSet(W.compound))} apart from the other kind. ${Object.values(LEARN||{}).some(r=>r.wet&&r.car===run.carPath&&tyreSet(r.compound)===tyreSet(W.compound))?"":`This is your first wet stint on ${esc(tyreSet(W.compound))} in this car: it's learning, so the numbers firm up after a few more.`}</p>${crossoverHTML(run)}</div>` : ""; };
 // --- tyre heat: where it comes from, so you know how to drive (and set the car up) for more or less of it ---
 // Each second, an axle's tyre temperature rises with the work the tyres do and falls with cooling:
 //   dT/dt = c_brake·braking power + c_corner·cornering power + c_slide·sliding + c_slip·wheel slip − k·(T − air)·(1 + speed/30)
