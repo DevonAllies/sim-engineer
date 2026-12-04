@@ -4763,10 +4763,13 @@ function setupCards(run){
 function liveGarageMap(run){
   try { const w=liveWhere(); if (!LIVE.connected || !w || !LIVE.meta || !LIVE.meta.info || !LIVE.meta.info.CarSetup || !liveMatches(run,w)) return null;
     const m=new Map(); for (const e of flatten(LIVE.meta.info.CarSetup,"CarSetup")) m.set(e.path, e.raw); return m; } catch(e){ return null; } }
-const sameSetting = (a,b) => { const x=parseFloat(a), y=parseFloat(b); return Number.isFinite(x)&&Number.isFinite(y) ? Math.abs(x-y)<1e-6 : String(a).trim()===String(b).trim(); };
+// ride heights (and the splitter height) aren't set directly: they follow from the springs, perches and pushrods, so they can't be
+// hit to the tenth. Within 0.5 mm of the target counts as set; everything else has to match exactly.
+const settingTol = path => /RideHeight|SplitterHeight/i.test(String(path||"")) ? 0.5 : 1e-6;
+const sameSetting = (a,b,path) => { const x=parseFloat(a), y=parseFloat(b); return Number.isFinite(x)&&Number.isFinite(y) ? Math.abs(x-y)<=settingTol(path)+1e-9 : String(a).trim()===String(b).trim(); };
 function markLiveSet(brief, run){
   if (!brief || !brief.changes) return; const G=run?liveGarageMap(run):null; brief.live=!!G;
-  for (const c of brief.changes) for (const s of c.steps) s.set = G ? (G.has(s.path) ? sameSetting(G.get(s.path), s.to) : null) : null; }
+  for (const c of brief.changes) for (const s of c.steps) s.set = G ? (G.has(s.path) ? sameSetting(G.get(s.path), s.to, s.path) : null) : null; }
 function publishPlan(run){
   if (!window.se || !window.se.publishPlan) return; LAST_PLAN_RUN=run;
   const st=setupName(run), items=[...buildPlan(run).values()].map(p=>({where:whereOf(p.e.path), name:pretty(p.e.key), from:p.e.raw.trim(), to:p.to, done:!!(run.doneMap && run.doneMap[p.e.path+"="+p.to])}));
