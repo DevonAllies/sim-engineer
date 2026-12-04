@@ -1,0 +1,8 @@
+name = "setup-engineer-team"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "setup-engineer-team"
+database_id = "88d77631-1dca-4647-8a1f-66187aa15e67"

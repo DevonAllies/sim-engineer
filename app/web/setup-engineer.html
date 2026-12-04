@@ -6354,7 +6354,8 @@ async function learnSettings(){
     <p style="margin:0 0 6px"><button class="ghost" data-open="dir" style="padding:2px 10px">Open data folder</button>${window.se.dataExport?` <button id="dataexport" style="padding:2px 10px">Export data for analysis…</button> <span class="muted" style="font-size:12px" id="dataexportmsg"></span>`:""} <button class="ghost" data-open="csv" style="padding:2px 10px">Open CSV folder</button> <button class="ghost" data-open="reports" style="padding:2px 10px">Open reports</button>
       ${PA?` · Open reports with <select id="pdfapp">${PA.apps.map(a=>`<option value="${a.id}" ${a.id===PA.current?"selected":""}>${esc(a.name)}</option>`).join("")}<option value="pick">Other program…</option></select>`:""}</p>`
     :`<p style="margin:0 0 6px">Every stint is saved to <code>${esc(I.file)}</code> (${mb}, ${I.total} stints). <button class="ghost" id="learndir" style="padding:2px 10px">Change folder / drive</button></p>`}
-    ${window.se.teamGet?await (async()=>{ await teamLoadCfg(); return `<p style="margin:8px 0 4px"><b>Team folder</b> <span class="muted" style="font-size:12px">share laps with teammates through a shared Google Drive folder (install Google Drive for desktop, share one folder with your teammate, pick it here on both PCs)</span></p>
+    ${await teamServerHTML()}${window.se.teamGet && !TEAM.cloud?`<details ${TEAM.dir?"open":""} style="margin:4px 0 6px"><summary class="muted" style="cursor:pointer;font-size:13px">${TEAM.dir?"Your team uses a shared Google Drive folder":"Or share through a Google Drive folder (the old way)"}</summary>`:""}
+    ${window.se.teamGet && !TEAM.cloud?await (async()=>{ await teamLoadCfg(); return `<p style="margin:8px 0 4px"><b>Team folder</b> <span class="muted" style="font-size:12px">share laps with teammates through a shared Google Drive folder (install Google Drive for desktop, share one folder with your teammate, pick it here on both PCs)</span></p>
       <p style="margin:0 0 6px">${TEAM.dir?`<code>${esc(TEAM.dir)}</code>`:'<span class="muted">not set</span>'} <button class="ghost" id="teamdir" style="padding:2px 10px">${TEAM.dir?"Change":"Choose"} folder</button> ${TEAM.dir?`<button class="ghost" id="teamopen" style="padding:2px 10px">Open</button>`:""}
        · Your name <input id="teamname" value="${esc(TEAM.driver||"")}" placeholder="your iRacing name" style="width:150px;padding:2px 6px"> · <label><input type="checkbox" id="teamauto" ${TEAM.auto?"checked":""}> share my best lap after every stint</label></p>
       ${TEAM.dir ? await (async()=>{ const I=(window.se.teamInfo && await window.se.teamInfo())||{}; return `<p style="margin:0 0 6px"><b>Team key</b> <span class="muted" style="font-size:12px">the team folder's Google Drive link, which you send to teammates. Get it once: in Google Drive, right-click the team folder → <b>Share</b> → General access: <b>Anyone with the link</b>, role <b>Editor</b> (then nobody has to request access) → <b>Copy link</b>, and paste it here. Saved in the team folder. Anyone with the key can open the folder, so send it only to your team.</span><br>
@@ -6362,7 +6363,7 @@ async function learnSettings(){
       : `<p style="margin:0 0 6px"><b>Start a team</b> <span class="muted" style="font-size:12px">you run it: the app makes the team folder in your Google Drive, then you get the key to send</span><br><button id="teamcreate" style="padding:2px 12px">Create the team folder</button> <span class="muted" style="font-size:12px">pick your Google Drive (e.g. <code>G:\\My Drive</code>); it makes <i>Setup Engineer team</i> in it</span></p>
         <p style="margin:0 0 6px"><b>Join a team</b> <span class="muted" style="font-size:12px">someone sent you a team key (a Google Drive link): paste it here</span><br>
         <input id="teamjoin" placeholder="SE1-… (the team key)" style="width:330px;padding:2px 6px"> <button id="teamjoingo" style="padding:2px 12px">Join</button> <span id="teamjoinmsg" style="font-size:13px"></span>
-        <br><span class="muted" style="font-size:12px">Needs Google Drive for desktop, signed in. The first time, your browser opens the team folder: click the <b>▾</b> next to the folder's name at the top → <b>Organise → Add shortcut</b> → <b>My Drive</b> → <b>Add</b>. The app then finds the folder by itself once Google Drive has synced it, and you're in.</span></p>`}`; })():""}
+        <br><span class="muted" style="font-size:12px">Needs Google Drive for desktop, signed in. The first time, your browser opens the team folder: click the <b>▾</b> next to the folder's name at the top → <b>Organise → Add shortcut</b> → <b>My Drive</b> → <b>Add</b>. The app then finds the folder by itself once Google Drive has synced it, and you're in.</span></p>`}`; })():""}${window.se.teamGet && !TEAM.cloud?"</details>":""}
     ${window.se.dataCsv?`<p style="margin:0 0 6px"><label><input type="checkbox" id="csvon" ${await window.se.dataCsv()?"checked":""}> Also keep a CSV copy per car and track (for Excel)</label> <span class="muted" style="font-size:12px">Everything is in the database either way; the CSV is only a copy.</span></p>`:""}
     ${(HH=>HH.length?`<p style="margin:8px 0 4px"><b>Historic</b> <span class="muted" style="font-size:12px">kept, never learned from (older iRacing builds)</span></p>
       <div class="tablewrap"><table style="font-size:12px"><tr><th>Car</th><th>Track</th><th>Stints</th><th>Moved</th><th></th></tr>${HH.map(x=>`<tr><td>${esc(x.carName||x.car)}</td><td>${esc(x.trackName||x.track)}</td><td>${x.n}</td><td>${x.moved?new Date(x.moved).toLocaleDateString():""}</td><td><button class="ghost histback" data-car="${esc(x.car)}" data-track="${esc(String(x.track))}" style="padding:1px 8px">Restore</button></td></tr>`).join("")}</table></div>`:"")(window.se.learnHistInfo?await window.se.learnHistInfo():[])}
@@ -6384,6 +6385,7 @@ async function learnSettings(){
   const cv=$("#csvon"); if (cv) cv.onchange=async()=>{ await window.se.dataCsv(cv.checked); };
   const td=$("#teamdir"); if (td) td.onclick=async()=>{ const d=await window.se.teamChoose(); if (d){ TEAMREF={}; await teamLoadCfg(); await learnSettings(); } };
   const to=$("#teamopen"); if (to) to.onclick=()=>window.se.teamOpen();
+  teamServerBind();
   { const tl=$("#teamlink"), ts=$("#teamlinksave"), ti=$("#teaminvite"), msg=t=>{ const m=$("#teamlinkmsg"); if (m) m.textContent=t; };
     if (ts) ts.onclick=async()=>{ const v=tl.value.trim(); if (v && !/^https:\/\/drive\.google\.com\//.test(v)){ msg("That isn't a Google Drive link."); return; } const ok=await window.se.teamSaveInfo({link:v}); msg(ok?"Saved in the team folder.":"Couldn't save it."); if (ti) ti.disabled=!v; };
     if (ti) ti.onclick=async()=>{ const I=(await window.se.teamInfo())||{}; if (!I.link) return;
@@ -7217,7 +7219,39 @@ async function fillPdfOpen(){
 // One small gzip file per lap (30 Hz, the channels GP needs + the setup): laps\<car>\<track>\<driver> <date time> <lap time>.json.gz
 const TEAM_CH = {Speed:2, Brake:3, Throttle:3, SteeringWheelAngle:3, Gear:0, LapDistPct:5, LapDist:1, LatAccel:2, LongAccel:2, YawRate:3, Lat:6, Lon:6, RPM:0, LFrideHeight:4, RFrideHeight:4, LRrideHeight:4, RRrideHeight:4, FuelLevel:2};
 let TEAM={dir:"", driver:"", auto:true, loaded:false}, TEAMREF={};
-async function teamLoadCfg(){ try { if (window.se && window.se.teamGet){ Object.assign(TEAM, await window.se.teamGet()); TEAM.loaded=true; } } catch(e){} }
+// ---------- Team (server): start a team or join with a code; no Google Drive needed ----------
+async function teamServerHTML(){
+  if (!window.se || !window.se.teamCloudJoin) return ""; await teamLoadCfg();
+  const nameRow=`<p style="margin:0 0 6px">Your name <input id="teamname" value="${esc(TEAM.driver||"")}" placeholder="your iRacing name" style="width:150px;padding:2px 6px"> · <label><input type="checkbox" id="teamauto" ${TEAM.auto?"checked":""}> share my best lap after every stint</label></p>`;
+  if (TEAM.cloud){ const I=(await window.se.teamInfo())||{}, mb=b=>b>=1e6?(b/1e6).toFixed(1)+" MB":Math.max(1,Math.round(b/1e3))+" kB";
+    return `<p style="margin:8px 0 4px"><b>Team</b> <span class="muted" style="font-size:12px">laps, stints and team events shared through the Setup Engineer team server</span></p>
+      <p style="margin:0 0 6px"><b>${esc(TEAM.cloud.name)}</b> · code <code style="user-select:all">${esc(TEAM.cloud.code)}</code> <button id="tcinvite" style="padding:2px 10px">Copy the invite for Discord</button> <button class="ghost" id="tcleave" style="padding:2px 10px">Leave the team</button>
+        ${I.offline?`<span class="warn" style="font-size:12px">Can't reach the team server right now (${esc(I.offline)}). Your laps are shared when it's back.</span>`:Number.isFinite(I.files)?`<span class="muted" style="font-size:12px">${I.files} file${I.files===1?"":"s"} shared, ${mb(I.bytes||0)}</span>`:""} <span id="tcmsg" class="muted" style="font-size:12px"></span></p>
+      ${nameRow}
+      <p class="muted" style="font-size:12px;margin:0 0 6px">Anyone with the code can see and add to the team's laps, so send it only to your team. Your .ibt files never leave your PC: only the shared laps, stint summaries and team events go to the server.</p>`; }
+  return `<p style="margin:8px 0 4px"><b>Team</b> <span class="muted" style="font-size:12px">share laps, stints and team events with teammates. One of you starts a team and sends the code; the others type it in. No Google Drive needed.</span></p>
+    <p style="margin:0 0 6px"><b>Join a team</b> <input id="tcjoin" placeholder="SE-XXXX-XXXX-XXXX" style="width:180px;padding:2px 6px;font-family:monospace"> <button id="tcjoingo" style="padding:2px 12px">Join</button>
+      &nbsp;·&nbsp; <b>Start a team</b> <input id="tcname" placeholder="team name" style="width:150px;padding:2px 6px"> <button id="tccreate" style="padding:2px 12px">Create</button> <span id="tcmsg" style="font-size:13px"></span></p>`;
+}
+function teamServerBind(){
+  const msg=t=>{ const m=$("#tcmsg"); if (m) m.innerHTML=t; };
+  const done=async()=>{ TEAMREF={}; await teamLoadCfg(); teamHi(); await learnSettings(); const m=$("#tcmsg"); if (m) m.innerHTML='<span class="ok">You\'re in the team.</span>'; };
+  const j=$("#tcjoingo"); if (j) j.onclick=async()=>{ msg("Joining…"); const r=await window.se.teamCloudJoin(($("#tcjoin")||{}).value||""); if (!r || r.error){ msg(`<span class="warn">${esc((r&&r.error)||"Couldn't join.")}</span>`); return; } await done(); };
+  const c=$("#tccreate"); if (c) c.onclick=async()=>{ msg("Creating…"); const nm=(($("#tcname")||{}).value||"").trim(); const r=await window.se.teamCloudCreate(nm, TEAM.driver||""); if (!r || r.error){ msg(`<span class="warn">Couldn't create the team: ${esc((r&&r.error)||"")}</span>`); return; } await done(); };
+  const l=$("#tcleave"); if (l) l.onclick=async()=>{ if (!confirm("Leave the team? Your own data stays on your PC, and you can join again with the code.")) return; await window.se.teamCloudLeave(); TEAMREF={}; await teamLoadCfg(); await learnSettings(); };
+  const iv=$("#tcinvite"); if (iv) iv.onclick=async()=>{ if (!TEAM.cloud) return;
+    const txt=`Join my Setup Engineer team 🏁
+
+1. Install Setup Engineer: https://github.com/DevonAllies/sim-engineer/releases/latest
+   (download the Setup-Engineer-Setup .exe; if Windows says "protected your PC", click More info → Run anyway)
+2. In Setup Engineer: Settings → Learning → Team → type your name, put this code in Join a team and click Join:
+   ${TEAM.cloud.code}
+
+Then open Team events (left menu): our races are listed there, click Join on the ones you're in.
+Your own data stays on your PC; only the laps you share go to the team.`;
+    try { await navigator.clipboard.writeText(txt); msg("Invite copied: paste it in Discord."); } catch(e){ msg("Couldn't copy."); } };
+}
+async function teamLoadCfg(){ try { if (window.se && window.se.teamGet){ Object.assign(TEAM, {cloud:null}, await window.se.teamGet()); TEAM.loaded=true; } } catch(e){} }
 teamLoadCfg();
 const gz = async str => new Uint8Array(await new Response(new Blob([str]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
 const gunzip = async bytes => await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text();

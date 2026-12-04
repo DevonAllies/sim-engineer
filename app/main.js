@@ -34,7 +34,7 @@ try { cfg = Object.assign(cfg, JSON.parse(fs.readFileSync(CFG_FILE, 'utf8'))); }
 delete cfg.settings.frontInGarage;   // the main app is never forced on top; only the overlays are (user's choice in 0.7.2)
 const FONTS = ['Segoe UI', 'Bahnschrift', 'Arial', 'Verdana', 'Tahoma', 'Calibri', 'Trebuchet MS', 'Consolas'];
 let saveTimer = null;
-function saveCfg() { clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { fs.mkdirSync(path.dirname(CFG_FILE), { recursive: true }); fs.writeFileSync(CFG_FILE, JSON.stringify(cfg, null, 2)); } catch (e) {} }, 300); }
+function saveCfg() { clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { fs.mkdirSync(path.dirname(CFG_FILE), { recursive: true }); fs.writeFileSync(CFG_FILE, JSON.stringify(cfg, null, 2)); } catch (e) { try { const d = path.join(DATA_DIR(), 'logs'); fs.mkdirSync(d, { recursive: true }); fs.appendFileSync(path.join(d, 'settings-errors.txt'), new Date().toISOString() + ' ' + CFG_FILE + ': ' + (e && e.stack || e) + '\r\n'); } catch (x) {} } }, 300); }
 // where the other switched-on overlays are (the live window if it's open, else the saved spot)
 function ovRects(except) {
   const out = [];
@@ -331,20 +331,25 @@ ipcMain.handle('learn:histInfo', () => { const H = learnLoad().hist, by = {};
 // ---------- team folder (Google Drive for desktop, OneDrive, Dropbox: any synced folder) ----------
 // <team folder>\laps\<car>\<track>\<driver> <date time> L<lap>.json.gz : one compressed lap each, written by whoever drove it
 const teamDir = () => cfg.settings.teamDir || '';
+const TC = require('./teamcloud')({ cfg, saveCfg, app, dataDir: () => DATA_DIR() });
+const teamHandle = (name, fn) => ipcMain.handle(name, (e, ...a) => (TC.on() && TC.calls[name]) ? TC.calls[name](...a) : fn(e, ...a));
+ipcMain.handle('team:cloudCreate', async (_e, name, owner) => { try { return await TC.create(name, owner); } catch (e) { return { error: String(e.message || e) }; } });
+ipcMain.handle('team:cloudJoin', (_e, code) => TC.join(code));
+ipcMain.handle('team:cloudLeave', () => TC.leave());
 const safeRel = (rel) => { const p = path.normalize(String(rel || '')).replace(/^([\\/])+/, ''); if (!p || p.includes('..') || path.isAbsolute(p)) throw new Error('bad path'); return p; };
-ipcMain.handle('team:get', () => ({ dir: teamDir(), driver: cfg.settings.teamDriver || '', auto: cfg.settings.teamAuto !== false, eventDir: eventDir() }));
-ipcMain.handle('team:set', (_e, patch) => { for (const k of ['teamDriver', 'teamAuto']) if (patch && patch[k] !== undefined) cfg.settings[k] = patch[k]; saveCfg(); return true; });
-ipcMain.handle('team:choose', async () => {
+teamHandle('team:get', () => ({ dir: teamDir(), driver: cfg.settings.teamDriver || '', auto: cfg.settings.teamAuto !== false, eventDir: eventDir() }));
+teamHandle('team:set', (_e, patch) => { for (const k of ['teamDriver', 'teamAuto']) if (patch && patch[k] !== undefined) cfg.settings[k] = patch[k]; saveCfg(); return true; });
+teamHandle('team:choose', async () => {
   const { dialog } = require('electron');
   const r = await dialog.showOpenDialog(main, { title: 'Team folder (e.g. a shared Google Drive folder)', properties: ['openDirectory', 'createDirectory'], defaultPath: teamDir() || app.getPath('home') });
   if (r.canceled || !r.filePaths[0]) return null;
-  cfg.settings.teamDir = r.filePaths[0]; saveCfg(); try { fs.mkdirSync(path.join(r.filePaths[0], 'laps'), { recursive: true }); } catch (e) {}
+  cfg.settings.teamDir = r.filePaths[0]; if (TC.on()) TC.leave(); saveCfg(); try { fs.mkdirSync(path.join(r.filePaths[0], 'laps'), { recursive: true }); } catch (e) {}
   return r.filePaths[0];
 });
-ipcMain.handle('team:write', (_e, rel, bytes) => { const d = teamDir(); if (!d) return null; const f = path.join(d, safeRel(rel)); fs.mkdirSync(path.dirname(f), { recursive: true });
+teamHandle('team:write', (_e, rel, bytes) => { const d = teamDir(); if (!d) return null; const f = path.join(d, safeRel(rel)); fs.mkdirSync(path.dirname(f), { recursive: true });
   if (fs.existsSync(f)) return f; fs.writeFileSync(f + '.tmp', Buffer.from(bytes)); fs.renameSync(f + '.tmp', f); return f; });
 // list files under the team folder: lap files (laps\<car>\<track>), stint summaries (stints\<driver>), or a teammate's raw .ibt recordings anywhere in it
-ipcMain.handle('team:list', (_e, sub, ext) => { const d = teamDir(); if (!d && !(eventDir() && !ext)) return []; const e0 = ext || '.json.gz';
+teamHandle('team:list', (_e, sub, ext) => { const d = teamDir(); if (!d && !(eventDir() && !ext)) return []; const e0 = ext || '.json.gz';
   const root = ext ? (sub ? path.join(d, safeRel(sub)) : d) : path.join(d, 'laps', sub ? safeRel(sub) : ''), out = [];
   const walk = (p, depth) => { let ents = []; try { ents = fs.readdirSync(p, { withFileTypes: true }); } catch (e) { return; }
     for (const e of ents) { const q = path.join(p, e.name); if (e.isDirectory() && depth < 4) walk(q, depth + 1); else if (e.isFile() && e.name.toLowerCase().endsWith(e0)) { let st = null; try { st = fs.statSync(q); } catch (x) {} out.push({ rel: path.relative(d, q), size: st ? st.size : 0, time: st ? st.mtimeMs : 0 }); } } };
@@ -355,7 +360,7 @@ ipcMain.handle('team:list', (_e, sub, ext) => { const d = teamDir(); if (!d && !
       for (const e of ents) { const q = path.join(p, e.name); if (e.isDirectory() && depth < 4) walk2(q, depth + 1); else if (e.isFile() && e.name.toLowerCase().endsWith(e0)) { let st = null; try { st = fs.statSync(q); } catch (x) {} out.push({ rel: '@event/' + path.relative(ed, q), size: st ? st.size : 0, time: st ? st.mtimeMs : 0 }); } } };
     walk2(r2, 0); }
   return out; });
-ipcMain.handle('team:read', (_e, rel) => { if (String(rel).startsWith('@event/')) { const ed = eventDir(); if (!ed) return null; try { return fs.readFileSync(path.join(ed, safeRel(String(rel).slice(7)))); } catch (e) { return null; } }
+teamHandle('team:read', (_e, rel) => { if (String(rel).startsWith('@event/')) { const ed = eventDir(); if (!ed) return null; try { return fs.readFileSync(path.join(ed, safeRel(String(rel).slice(7)))); } catch (e) { return null; } }
   const d = teamDir(); if (!d) return null; try { return fs.readFileSync(path.join(d, safeRel(rel))); } catch (e) { return null; } });
 // ---------- team events: one folder per race inside the team (hub) folder: anyone creates one, everyone else joins or not ----------
 // <team folder>\events\<id>\event.json, laps\<car>\<track>\<driver> <when> <time>.json.gz, stints\<driver>\<id>.json.gz, plan.csv, fuel-map.csv
@@ -363,61 +368,61 @@ const safeId = (id) => String(id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 
 const evDirOf = (id) => { const d = teamDir(), s = safeId(id); return d && s ? path.join(d, 'events', s) : ''; };
 const eventDir = () => { const id = cfg.settings.eventActive; const d = evDirOf(id); return d && fs.existsSync(path.join(d, 'event.json')) ? d : ''; };
 // every event in the hub, with what you've said about each (joined / not this one) and which is active
-ipcMain.handle('event:all', () => { const d = teamDir(); const out = []; if (!d) return { list: out, active: '' };
+teamHandle('event:all', () => { const d = teamDir(); const out = []; if (!d) return { list: out, active: '' };
   let ents = []; try { ents = fs.readdirSync(path.join(d, 'events'), { withFileTypes: true }); } catch (e) {}
   for (const e of ents) if (e.isDirectory()) { try { const ev = JSON.parse(fs.readFileSync(path.join(d, 'events', e.name, 'event.json'), 'utf8')); if (ev && ev.id === e.name) out.push(ev); } catch (x) {} }
   return { list: out, joined: cfg.settings.eventJoined || [], declined: cfg.settings.eventDeclined || [], active: cfg.settings.eventActive || '' }; });
-ipcMain.handle('event:create', (_e, ev) => { const d = teamDir(); if (!d || !ev) return null; const id = safeId(ev.id); if (!id) return null; const dir = path.join(d, 'events', id);
+teamHandle('event:create', (_e, ev) => { const d = teamDir(); if (!d || !ev) return null; const id = safeId(ev.id); if (!id) return null; const dir = path.join(d, 'events', id);
   fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'event.json'), JSON.stringify(Object.assign({}, ev, { id }), null, 1)); return id; });
-ipcMain.handle('event:respond', (_e, id, how) => { id = safeId(id); const J = new Set(cfg.settings.eventJoined || []), D = new Set(cfg.settings.eventDeclined || []);
+teamHandle('event:respond', (_e, id, how) => { id = safeId(id); const J = new Set(cfg.settings.eventJoined || []), D = new Set(cfg.settings.eventDeclined || []);
   J.delete(id); D.delete(id); if (how === 'join') { J.add(id); cfg.settings.eventActive = id; } else if (how === 'decline') { D.add(id); if (cfg.settings.eventActive === id) cfg.settings.eventActive = ''; }
   else if (how === 'active') { J.add(id); cfg.settings.eventActive = id; } else if (how === 'leave') { if (cfg.settings.eventActive === id) cfg.settings.eventActive = ''; }
   cfg.settings.eventJoined = [...J]; cfg.settings.eventDeclined = [...D]; saveCfg(); return true; });
-ipcMain.handle('event:write', (_e, id, rel, bytes, overwrite) => { const d = evDirOf(id); if (!d || !fs.existsSync(d)) return null; const f = path.join(d, safeRel(rel)); fs.mkdirSync(path.dirname(f), { recursive: true });
+teamHandle('event:write', (_e, id, rel, bytes, overwrite) => { const d = evDirOf(id); if (!d || !fs.existsSync(d)) return null; const f = path.join(d, safeRel(rel)); fs.mkdirSync(path.dirname(f), { recursive: true });
   if (fs.existsSync(f) && !overwrite) return f; fs.writeFileSync(f + '.tmp', Buffer.from(bytes)); fs.renameSync(f + '.tmp', f); return f; });
-ipcMain.handle('event:list', (_e, id, sub, ext) => { const d = evDirOf(id); if (!d) return []; const root = path.join(d, sub ? safeRel(sub) : ''), out = [], e0 = ext || '.json.gz';
+teamHandle('event:list', (_e, id, sub, ext) => { const d = evDirOf(id); if (!d) return []; const root = path.join(d, sub ? safeRel(sub) : ''), out = [], e0 = ext || '.json.gz';
   const walk = (p, depth) => { let ents = []; try { ents = fs.readdirSync(p, { withFileTypes: true }); } catch (e) { return; }
     for (const e of ents) { const q = path.join(p, e.name); if (e.isDirectory() && depth < 4) walk(q, depth + 1); else if (e.isFile() && e.name.toLowerCase().endsWith(e0)) { let st = null; try { st = fs.statSync(q); } catch (x) {} out.push({ rel: path.relative(d, q), size: st ? st.size : 0, time: st ? st.mtimeMs : 0 }); } } };
   walk(root, 0); return out; });
-ipcMain.handle('event:read', (_e, id, rel) => { const d = evDirOf(id); if (!d) return null; try { return fs.readFileSync(path.join(d, safeRel(rel))); } catch (e) { return null; } });
+teamHandle('event:read', (_e, id, rel) => { const d = evDirOf(id); if (!d) return null; try { return fs.readFileSync(path.join(d, safeRel(rel))); } catch (e) { return null; } });
 // close an event: remove its lap traces, one driver's files, or the whole event
-ipcMain.handle('event:remove', (_e, id, what) => { const d = evDirOf(id); if (!d) return false; const rm = p => { try { fs.rmSync(p, { recursive: true, force: true }); } catch (e) {} };
+teamHandle('event:remove', (_e, id, what) => { const d = evDirOf(id); if (!d) return false; const rm = p => { try { fs.rmSync(p, { recursive: true, force: true }); } catch (e) {} };
   if (what === 'laps') rm(path.join(d, 'laps'));
   else if (what === 'all') { rm(d); if (cfg.settings.eventActive === safeId(id)) { cfg.settings.eventActive = ''; saveCfg(); } }
   else if (String(what).startsWith('driver:')) { const who = String(what).slice(7); if (!who || /[\\/]|\.\./.test(who)) return false; rm(path.join(d, 'stints', who));
     const walk = (p) => { let ents = []; try { ents = fs.readdirSync(p, { withFileTypes: true }); } catch (e) { return; } for (const e of ents) { const q = path.join(p, e.name); if (e.isDirectory()) walk(q); else if (e.name.startsWith(who + ' ')) rm(q); } }; walk(path.join(d, 'laps')); }
   return true; });
-ipcMain.handle('event:open', (_e, id) => { const d = evDirOf(id); if (d && fs.existsSync(d)) shell.openPath(d); return d; });
-ipcMain.handle('team:info', () => { const d = teamDir(); if (!d) return null; try { return JSON.parse(fs.readFileSync(path.join(d, 'team.json'), 'utf8')); } catch (e) { return {}; } });
-ipcMain.handle('team:saveInfo', (_e, info) => { const d = teamDir(); if (!d) return false; const o = { name: String((info && info.name) || ''), link: String((info && info.link) || '') };
+teamHandle('event:open', (_e, id) => { const d = evDirOf(id); if (d && fs.existsSync(d)) shell.openPath(d); return d; });
+teamHandle('team:info', () => { const d = teamDir(); if (!d) return null; try { return JSON.parse(fs.readFileSync(path.join(d, 'team.json'), 'utf8')); } catch (e) { return {}; } });
+teamHandle('team:saveInfo', (_e, info) => { const d = teamDir(); if (!d) return false; const o = { name: String((info && info.name) || ''), link: String((info && info.link) || '') };
   if (o.link && !/^https:\/\/drive\.google\.com\//.test(o.link)) return false;
   let prev = {}; try { prev = JSON.parse(fs.readFileSync(path.join(d, 'team.json'), 'utf8')); } catch (e) {}
   const m = o.link.match(/folders\/([A-Za-z0-9_-]{10,})/); fs.writeFileSync(path.join(d, 'team.json'), JSON.stringify(Object.assign(prev, o, m ? { key: 'SE1-' + m[1] } : {}), null, 1)); return true; });
 const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|]/g, '-').replace(/\.\./g, '').trim().slice(0, 60);
-ipcMain.handle('team:hello', (_e, name, version, extra) => { const d = teamDir(), n = safeName(name); if (!d || !n) return false; const dir = path.join(d, 'members'); fs.mkdirSync(dir, { recursive: true });
+teamHandle('team:hello', (_e, name, version, extra) => { const d = teamDir(), n = safeName(name); if (!d || !n) return false; const dir = path.join(d, 'members'); fs.mkdirSync(dir, { recursive: true });
   const f = path.join(dir, n + '.json'); let o = {}; try { o = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) {}
   o = Object.assign(o, { name: n, version: String(version || '') || o.version || '', seen: Date.now(), since: o.since || Date.now() });
   if (extra && typeof extra === 'object') { const s = v => String(v == null ? '' : v).slice(0, 80);
     if (extra.last) o.last = { car: s(extra.last.car), carName: s(extra.last.carName), track: s(extra.last.track), trackName: s(extra.last.trackName), at: +extra.last.at || Date.now(), laps: +extra.last.laps || 0, best: +extra.last.best || null };
     if (extra.onTrack !== undefined) o.onTrack = extra.onTrack ? { carName: s(extra.onTrack.carName), trackName: s(extra.onTrack.trackName), at: Date.now() } : null; }
   fs.writeFileSync(f, JSON.stringify(o, null, 1)); return true; });
-ipcMain.handle('team:members', () => { const d = teamDir(); if (!d) return []; const dir = path.join(d, 'members'); let L = []; try { L = fs.readdirSync(dir).filter(x => x.endsWith('.json')); } catch (e) {}
+teamHandle('team:members', () => { const d = teamDir(); if (!d) return []; const dir = path.join(d, 'members'); let L = []; try { L = fs.readdirSync(dir).filter(x => x.endsWith('.json')); } catch (e) {}
   return L.map(x => { try { return JSON.parse(fs.readFileSync(path.join(dir, x), 'utf8')); } catch (e) { return null; } }).filter(Boolean); });
-ipcMain.handle('event:reply', (_e, id, name, how, avail) => { const d = evDirOf(id), n = safeName(name); if (!d || !n || !fs.existsSync(d)) return false; const dir = path.join(d, 'replies'); fs.mkdirSync(dir, { recursive: true });
+teamHandle('event:reply', (_e, id, name, how, avail) => { const d = evDirOf(id), n = safeName(name); if (!d || !n || !fs.existsSync(d)) return false; const dir = path.join(d, 'replies'); fs.mkdirSync(dir, { recursive: true });
   const f = path.join(dir, n + '.json'); let o = {}; try { o = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) {}
   if (how) o.reply = String(how); if (avail) o.avail = { stints: String(avail.stints || '').replace(/[^0-9,\- ]/g, '').slice(0, 40), max: Math.max(0, Math.min(99, +avail.max || 0)) };
   fs.writeFileSync(f, JSON.stringify(Object.assign(o, { name: n, at: Date.now() }))); return true; });
-ipcMain.handle('event:replies', (_e, id) => { const d = evDirOf(id); if (!d) return []; const dir = path.join(d, 'replies'); let L = []; try { L = fs.readdirSync(dir).filter(x => x.endsWith('.json')); } catch (e) {}
+teamHandle('event:replies', (_e, id) => { const d = evDirOf(id); if (!d) return []; const dir = path.join(d, 'replies'); let L = []; try { L = fs.readdirSync(dir).filter(x => x.endsWith('.json')); } catch (e) {}
   return L.map(x => { try { return JSON.parse(fs.readFileSync(path.join(dir, x), 'utf8')); } catch (e) { return null; } }).filter(Boolean); });
 // the owner makes the team folder: pick where (your Google Drive), the app makes "Setup Engineer team" in it and uses it
-ipcMain.handle('team:create', async (_e, owner) => { const { dialog } = require('electron');
+teamHandle('team:create', async (_e, owner) => { const { dialog } = require('electron');
   const r = await dialog.showOpenDialog(main, { title: 'Where to make the team folder (pick your Google Drive, e.g. G:\\My Drive)', properties: ['openDirectory'], defaultPath: app.getPath('home') });
   if (r.canceled || !r.filePaths[0]) return null; let d = r.filePaths[0];
   if (path.basename(d).toLowerCase() !== 'setup engineer team') d = path.join(d, 'Setup Engineer team');
   fs.mkdirSync(path.join(d, 'events'), { recursive: true }); fs.mkdirSync(path.join(d, 'members'), { recursive: true });
   const tj = path.join(d, 'team.json'); if (!fs.existsSync(tj)) fs.writeFileSync(tj, JSON.stringify({ owner: String(owner || ''), created: Date.now(), link: '' }, null, 1));
   cfg.settings.teamDir = d; saveCfg(); return d; });
-ipcMain.handle('team:find', (_e, id) => { id = String(id || '').replace(/[^A-Za-z0-9_-]/g, ''); if (id.length < 10) return null;
+teamHandle('team:find', (_e, id) => { id = String(id || '').replace(/[^A-Za-z0-9_-]/g, ''); if (id.length < 10) return null;
   const roots = []; for (const L of 'CDEFGHIJKLMNOPQRSTUVWXYZ') for (const sub of ['My Drive', 'Mijn Drive', 'Meine Ablage', 'Mon Drive', 'Mi unidad', 'Shared drives']) { const p = L + ':\\' + sub; try { if (fs.existsSync(p)) roots.push(p); } catch (e) {} }
   const hit = (dir) => { try { const j = JSON.parse(fs.readFileSync(path.join(dir, 'team.json'), 'utf8')); return (j.key && j.key.includes(id)) || (j.link && j.link.includes(id)); } catch (e) { return false; } };
   for (const r of roots){ if (hit(r)) { cfg.settings.teamDir = r; saveCfg(); return r; }
@@ -426,9 +431,9 @@ ipcMain.handle('team:find', (_e, id) => { id = String(id || '').replace(/[^A-Za-
       let b = []; try { b = fs.readdirSync(d1, { withFileTypes: true }).filter(y => y.isDirectory()).slice(0, 200); } catch (e) {}
       for (const y of b){ const d2 = path.join(d1, y.name); if (hit(d2)) { cfg.settings.teamDir = d2; saveCfg(); return d2; } } } }
   return null; });
-ipcMain.handle('team:writeIndex', (_e, bytes) => { const d = teamDir(); if (!d) return false; const dir = path.join(d, 'events'); fs.mkdirSync(dir, { recursive: true }); const f = path.join(dir, 'index.json'); fs.writeFileSync(f + '.tmp', Buffer.from(bytes)); fs.renameSync(f + '.tmp', f); return true; });
-ipcMain.handle('team:openLink', (_e, url) => { const u = String(url || ''); if (/^https:\/\/drive\.google\.com\//.test(u)) { shell.openExternal(u); return true; } return false; });
-ipcMain.handle('team:open', () => { if (teamDir()) shell.openPath(teamDir()); return teamDir(); });
+teamHandle('team:writeIndex', (_e, bytes) => { const d = teamDir(); if (!d) return false; const dir = path.join(d, 'events'); fs.mkdirSync(dir, { recursive: true }); const f = path.join(dir, 'index.json'); fs.writeFileSync(f + '.tmp', Buffer.from(bytes)); fs.renameSync(f + '.tmp', f); return true; });
+teamHandle('team:openLink', (_e, url) => { const u = String(url || ''); if (/^https:\/\/drive\.google\.com\//.test(u)) { shell.openExternal(u); return true; } return false; });
+teamHandle('team:open', () => { if (teamDir()) shell.openPath(teamDir()); return teamDir(); });
 // export for your own analysis: a folder with a copy of the database, flat CSVs (stints, laps, setups) and a README with the columns
 ipcMain.handle('data:export', async () => {
   const { dialog } = require('electron');
