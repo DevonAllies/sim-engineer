@@ -2688,17 +2688,28 @@ async function evShareStint(run, A, rec){
   if (rec && rec.laps>=1){ const r={v:1, driver:who}; for (const k of TEAM_STINT_KEYS) if (rec[k]!==undefined) r[k]=rec[k];
     try { await window.se.eventWrite(e.id, `stints/${fileSafe(who)}/${fileSafe(rec.id.replace(/\|/g," "))}.json.gz`, await gz(JSON.stringify(r)), true); } catch(x){} }
   EVS.stints={}; evWriteFiles(); }
+// drivers with no stints in the event yet: their earlier stints in this car at this track (yours from your database, teammates' shared ones)
+// so the plan has a fuel use and lap time before anyone has driven in the event
+async function evHistory(e, me, have){
+  if (typeof TEAMSTINTS!=="undefined" && !TEAMSTINTS.length && TEAM.dir) { try { await teamLoadStints(); } catch(x){} }
+  const ok=r=>r && (e.car ? r.car===e.car : evNameMatch(e.carName, r.carName||"")) && (e.track ? r.track===e.track : evNameMatch(String(e.trackName).split(/ - | \(/)[0], r.trackName||""))
+    && (r.laps||0)>=1 && Number.isFinite(r.med) && Number.isFinite(r.fuel) && r.fuel>0 && (!LEARN_CUTOFF || !r.date || r.date>=LEARN_CUTOFF);
+  const out=[];
+  if (me && !have.has(me)) for (const r of Object.values(LEARN||{})) if (ok(r) && !r.historic) out.push(Object.assign({}, r, {driver:me, hist:true}));
+  for (const r of (typeof TEAMSTINTS!=="undefined"?TEAMSTINTS:[])) if (ok(r) && r.driver && !have.has(r.driver)) out.push(Object.assign({}, r, {hist:true}));
+  return out; }
+async function evDataPlus(e, me){ const D=await evData(e), have=new Set(D.stints.map(s=>s.driver)), H=await evHistory(e, me, have); return {stints:[...D.stints, ...H], laps:D.laps, inEvent:D.stints.length, hist:H.length}; }
 // the fuel map and the start plan, from everyone's stints in the event
 function evPlan(e, D, opts){
   const by={}; for (const s of D.stints) (by[s.driver]=by[s.driver]||[]).push(s);
   const W=(L,f)=>{ let s=0,n=0; for (const r of L){ const v=f(r), w=r.laps||1; if (Number.isFinite(v)){ s+=v*w; n+=w; } } return n?s/n:NaN; };
   const drivers=Object.entries(by).map(([d,L])=>({driver:d, stints:L.length, laps:L.reduce((a,r)=>a+(r.laps||0),0), best:Math.min(...L.map(r=>r.best).filter(Number.isFinite)), med:W(L,r=>r.med), sd:W(L,r=>r.sd),
     fuel:W(L,r=>r.fuel), coast:W(L,r=>r.lc&&Number.isFinite(r.lc.perLap)?r.lc.perLap:NaN), perS:W(L,r=>r.lc&&Number.isFinite(r.lc.fuelPerS)?r.lc.fuelPerS:NaN),
-    zones:(()=>{ const Z=L.filter(r=>r.lc&&Array.isArray(r.lc.zones)).sort((a,b)=>(b.laps||0)-(a.laps||0)); return Z.length?Z[0].lc.zones:[]; })(), wearF:W(L,r=>r.wearF), wearR:W(L,r=>r.wearR), tank:Math.max(0,...L.map(r=>+r.tankL||0))})).sort((a,b)=>a.med-b.med);
+    hist:L.every(r=>r.hist), zones:(()=>{ const Z=L.filter(r=>r.lc&&Array.isArray(r.lc.zones)).sort((a,b)=>(b.laps||0)-(a.laps||0)); return Z.length?Z[0].lc.zones:[]; })(), wearF:W(L,r=>r.wearF), wearR:W(L,r=>r.wearR), tank:Math.max(0,...L.map(r=>+r.tankL||0))})).sort((a,b)=>a.med-b.med);
   const tank=+opts.tank || Math.max(0,...drivers.map(d=>d.tank)) || NaN, fuel=Math.max(...drivers.map(d=>d.fuel).filter(Number.isFinite)), lap=median(drivers.map(d=>d.med).filter(Number.isFinite));
   const margin=+opts.margin||1, hrs=+opts.hours||+e.hours||0, pit=+opts.pit||60, order=(opts.order&&opts.order.length?opts.order:opts.inDrivers&&opts.inDrivers.length?opts.inDrivers:drivers.map(d=>d.driver)).filter(Boolean), AV=opts.avail||{};
   const lapsRace=+opts.laps||+e.laps||0;
-  if (!(tank>0) || !(fuel>0) || !(lap>0) || !(hrs>0 || lapsRace>0)) return {drivers, tank, fuel, lap, stints:[], why:!(hrs>0||lapsRace>0)?"Set the race length.":!(tank>0)?"Set the tank size.":"Drive a stint in the event first: fuel per lap and lap time come from your stints."};
+  if (!(tank>0) || !(fuel>0) || !(lap>0) || !(hrs>0 || lapsRace>0)) return {drivers, tank, fuel, lap, stints:[], why:!(hrs>0||lapsRace>0)?"Set the race length.":!(tank>0)?"Set the tank size.":"No stints in this car at this track yet, from you or your teammates: drive a few laps and the plan fills in."};
   const perTank=Math.floor(tank/fuel - margin), raceLaps=lapsRace>0 ? lapsRace : Math.ceil(hrs*3600/lap)+1, nSt=Math.ceil(raceLaps/Math.max(1,perTank)), stints=[]; let left=raceLaps, at=1;
   const cnt={}, can=(n,k)=>{ const a=AV[n]; return !a || ((!a.set || a.set.has(k)) && (!a.max || (cnt[n]||0)<a.max)); }; let last=-1;
   for (let i=0;i<nSt;i++){ const L=Math.min(perTank, left), need=Math.min(tank, Math.ceil((L+margin)*fuel*10)/10);
@@ -2793,12 +2804,12 @@ async function renderEvents(){
   let detail="";
   if (active){ const RR=replies[active.id]||[], parseSet=s=>{ const S=new Set(); for (const p of String(s||"").split(",")){ const m=p.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/); if (m){ const a=+m[1], b=m[2]?+m[2]:a; for (let k=Math.min(a,b);k<=Math.max(a,b)&&k<200;k++) S.add(k); } } return S.size?S:null; };
     const avail=Object.fromEntries(RR.filter(r=>r.avail).map(r=>[r.name, {set:parseSet(r.avail.stints), max:+r.avail.max||0, raw:r.avail}])), inDrivers=RR.filter(r=>r.reply==="in").map(r=>r.name), myAv=(RR.find(r=>r.name===me)||{}).avail||{};
-    const D=await evData(active), P=evPlan(active, D, Object.assign({hours:active.hours, avail, inDrivers}, EV_OPT)), dset=[...new Set([...D.stints.map(s=>s.driver), ...D.laps.map(l=>l.driver)])];
+    const D=await evDataPlus(active, me), P=evPlan(active, D, Object.assign({hours:active.hours, avail, inDrivers}, EV_OPT)), dset=[...new Set([...D.stints.filter(s=>!s.hist).map(s=>s.driver), ...D.laps.map(l=>l.driver)])];
     detail=`<section><h3 style="margin:0 0 6px">${esc(active.name)} <small class="muted" style="font-weight:400">${esc(active.carName)} · ${esc(active.trackName)} · ${esc(active.date)}${active.hours?` · ${active.hours} h`:""}</small></h3>
       <p style="margin:4px 0;font-size:13px">While you're in this event, every stint you drive in the <b>${esc(active.carName)}</b> at <b>${esc(active.trackName)}</b> shares its laps (speed, pedals, steering, gear, line) and a stint summary (fuel, tyres, pace) here. Your .ibt files stay on your PC. Teammates' event laps show up in GP and Compare as references, so you can learn each other's braking and coasting points.</p>
-      <p style="margin:4px 0;font-size:13px"><b>Drivers with data:</b> ${dset.length?dset.map(esc).join(", "):'<span class="muted">none yet: drive a stint in this car at this track</span>'} · ${D.laps.length} laps, ${D.stints.length} stints.</p>
+      <p style="margin:4px 0;font-size:13px"><b>Drivers with data:</b> ${dset.length?dset.map(esc).join(", "):'<span class="muted">none yet: drive a stint in this car at this track</span>'} · ${D.laps.length} laps, ${D.inEvent} stints.${P.drivers.some(d=>d.hist)?` <span class="muted">Until they drive in the event, the plan uses earlier stints in this car at this track for ${P.drivers.filter(d=>d.hist).map(d=>esc(d.driver)).join(", ")}.</span>`:""}</p>
       ${P.drivers.length?`<h3 style="font-size:14px;margin:10px 0 4px">Fuel map</h3><div class="tablewrap"><table style="font-size:12px"><tr><th>Driver</th><th>Laps</th><th>Best</th><th>Typical</th><th>Spread</th><th>Fuel / lap</th><th>Coasting</th><th>1 s more coasting saves</th><th>Tread / lap F · R</th></tr>
-        ${P.drivers.map(d=>`<tr><td><b>${esc(d.driver)}</b></td><td>${d.laps}</td><td>${Number.isFinite(d.best)?fmtTime(d.best):"–"}</td><td>${fmtTime(d.med)}</td><td>±${fmt(d.sd,2)} s</td><td>${fmt(d.fuel,2)} L</td><td>${Number.isFinite(d.coast)?fmt(d.coast,1)+" s/lap":"–"}</td><td>${Number.isFinite(d.perS)?fmt(d.perS,3)+" L":"–"}</td><td>${fmt(d.wearF,2)} · ${fmt(d.wearR,2)}%</td></tr>`).join("")}</table></div>
+        ${P.drivers.map(d=>`<tr><td><b>${esc(d.driver)}</b>${d.hist?' <span class="muted" style="font-size:11px">(earlier stints)</span>':""}</td><td>${d.laps}</td><td>${Number.isFinite(d.best)?fmtTime(d.best):"–"}</td><td>${fmtTime(d.med)}</td><td>±${fmt(d.sd,2)} s</td><td>${fmt(d.fuel,2)} L</td><td>${Number.isFinite(d.coast)?fmt(d.coast,1)+" s/lap":"–"}</td><td>${Number.isFinite(d.perS)?fmt(d.perS,3)+" L":"–"}</td><td>${fmt(d.wearF,2)} · ${fmt(d.wearR,2)}%</td></tr>`).join("")}</table></div>
         ${(()=>{ // where each driver lifts before braking, corner by corner (matched by where on the lap the braking zone is)
           const D2=P.drivers.filter(d=>d.zones.length); if (!D2.length) return "";
           const ref=D2.reduce((a,b)=>b.zones.length>a.zones.length?b:a), secs=(()=>{ try { const r=runs[current]; return r && r.A && learnTrackOf(r)===e.track ? cornerSections(r, r.A) : []; } catch(x){ return []; } })();
@@ -2853,7 +2864,7 @@ async function renderEvents(){
   const opt=()=>{ EV_OPT={hours:+$("#evhours").value||0, tank:+$("#evtank").value||0, margin:+$("#evmargin").value||1, pit:+$("#evpit").value||60, order:$("#evorder").value.split(",").map(s=>s.trim()).filter(Boolean)}; renderEvents(); };
   for (const id of ["evhours","evtank","evmargin","evpit","evorder"]){ const el=$("#"+id); if (el) el.onchange=opt; }
   const avs=$("#evavsave"); if (avs && active) avs.onclick=async()=>{ if (!me){ alert("Set your name first: Settings → Learning → Team."); return; } await window.se.eventReply(active.id, me, "", {stints:$("#evavst").value, max:+$("#evavmax").value||0}); renderEvents(); };
-  const sv=$("#evsave"); if (sv && active) sv.onclick=async()=>{ const D=await evData(active), RR=replies[active.id]||[]; await evSavePlan(active, evPlan(active, D, Object.assign({hours:active.hours, inDrivers:RR.filter(r=>r.reply==="in").map(r=>r.name)}, EV_OPT))); const m=$("#evmsg"); if (m) m.textContent="Saved: plan.csv and fuel-map.csv in the event folder (open them with Google Sheets)."; };
+  const sv=$("#evsave"); if (sv && active) sv.onclick=async()=>{ const D=await evDataPlus(active, me), RR=replies[active.id]||[]; await evSavePlan(active, evPlan(active, D, Object.assign({hours:active.hours, inDrivers:RR.filter(r=>r.reply==="in").map(r=>r.name)}, EV_OPT))); const m=$("#evmsg"); if (m) m.textContent="Saved: plan.csv and fuel-map.csv in the event folder (open them with Google Sheets)."; };
   const op=$("#evopen"); if (op && active) op.onclick=()=>window.se.eventOpen(active.id);
   const kp=$("#evkeep"); if (kp && active) kp.onclick=async()=>{ if (!confirm("Delete this event's lap traces for everyone? The plan sheets and stint summaries stay.")) return; await window.se.eventRemove(active.id, "laps"); renderEvents(); };
   const mn=$("#evmine"); if (mn && active) mn.onclick=async()=>{ if (!confirm(`Remove everything you (${me}) shared in this event?`)) return; await window.se.eventRemove(active.id, "driver:"+fileSafe(me)); await window.se.eventRespond(active.id, "leave"); EVS.stints={}; renderEvents(); };
