@@ -10,8 +10,9 @@ module.exports = function teamCloud({ cfg, saveCfg, app, dataDir }) {
   const S = () => cfg.settings;
   // the code is also kept next to your database (DocumentsSetup Engineer), so the team survives even if the settings file can't be saved
   const mirror = () => path.join(dataDir(), 'team-server.json');
-  const remember = () => { try { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(mirror(), JSON.stringify({ code: S().teamCode || '', name: S().teamName || '', server: S().teamServer || '' }, null, 1)); } catch (e) {} };
-  if (!S().teamCode) { try { const m = JSON.parse(fs.readFileSync(mirror(), 'utf8')); if (m && m.code) { S().teamCode = m.code; S().teamName = m.name || ''; if (m.server) S().teamServer = m.server; } } catch (e) {} }
+  const remember = () => { try { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(mirror(), JSON.stringify({ code: S().teamCode || '', name: S().teamName || '', server: S().teamServer || '', driver: S().teamDriver || '' }, null, 1)); } catch (e) {} };
+  if (!S().teamCode) { try { const m = JSON.parse(fs.readFileSync(mirror(), 'utf8')); if (m && m.code) { S().teamCode = m.code; S().teamName = m.name || ''; if (m.server) S().teamServer = m.server; } if (m && m.driver && !S().teamDriver) S().teamDriver = m.driver; } catch (e) {} }
+  else { try { const m = JSON.parse(fs.readFileSync(mirror(), 'utf8')); if (m && m.driver && !S().teamDriver) S().teamDriver = m.driver; } catch (e) {} }
   const on = () => !!S().teamCode;
   const server = () => String(S().teamServer || DEFAULT_SERVER).replace(/\/+$/, '');
   const name = () => S().teamName || 'Team';
@@ -139,5 +140,5 @@ module.exports = function teamCloud({ cfg, saveCfg, app, dataDir }) {
   // copy the old folder now (if Google Drive wasn't running when the team was made)
   const copyOld = async () => { const d = oldFolder(); if (!d) return { error: 'Nothing to copy.' }; if (!fs.existsSync(d)) return { error: `The old folder (${d}) isn't there: start Google Drive for desktop and try again.` }; migrate(d).catch(() => {}); return { started: true }; };
   const migState = () => ({ copy: MIG, oldFolder: oldFolder() });
-  return { on, calls, create, join, leave, server, copyOld, migState };
+  return { on, calls, create, join, leave, server, copyOld, migState, remember };
 };

@@ -34,7 +34,18 @@ try { cfg = Object.assign(cfg, JSON.parse(fs.readFileSync(CFG_FILE, 'utf8'))); }
 delete cfg.settings.frontInGarage;   // the main app is never forced on top; only the overlays are (user's choice in 0.7.2)
 const FONTS = ['Segoe UI', 'Bahnschrift', 'Arial', 'Verdana', 'Tahoma', 'Calibri', 'Trebuchet MS', 'Consolas'];
 let saveTimer = null;
-function saveCfg() { clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { fs.mkdirSync(path.dirname(CFG_FILE), { recursive: true }); fs.writeFileSync(CFG_FILE, JSON.stringify(cfg, null, 2)); } catch (e) { try { const d = path.join(DATA_DIR(), 'logs'); fs.mkdirSync(d, { recursive: true }); fs.appendFileSync(path.join(d, 'settings-errors.txt'), new Date().toISOString() + ' ' + CFG_FILE + ': ' + (e && e.stack || e) + '\r\n'); } catch (x) {} } }, 300); }
+// saved 300 ms after the FIRST change, with everything changed by then. (It used to wait for 300 ms without any change, and
+// something keeps changing settings more often than that, so the file was never written: names, team settings and overlay spots
+// were lost on every restart.)
+function writeCfgNow() { clearTimeout(saveTimer); saveTimer = null;
+  try { fs.mkdirSync(path.dirname(CFG_FILE), { recursive: true }); fs.writeFileSync(CFG_FILE + '.tmp', JSON.stringify(cfg, null, 2)); fs.renameSync(CFG_FILE + '.tmp', CFG_FILE); }
+  catch (e) { try { const d = path.join(DATA_DIR(), 'logs'); fs.mkdirSync(d, { recursive: true }); fs.appendFileSync(path.join(d, 'settings-errors.txt'), new Date().toISOString() + ' ' + CFG_FILE + ': ' + (e && e.stack || e) + '\r\n'); } catch (x) {} } }
+// at most one write every 2 s; and if something asks to save very often, note once where from (logssettings-busy.txt)
+let saveCalls = [], saveBusyNoted = false;
+function saveCfg() {
+  if (!saveBusyNoted) { const t = Date.now(); saveCalls.push(t); saveCalls = saveCalls.filter(x => t - x < 60000);
+    if (saveCalls.length > 120) { saveBusyNoted = true; try { const d = path.join(DATA_DIR(), 'logs'); fs.mkdirSync(d, { recursive: true }); fs.appendFileSync(path.join(d, 'settings-busy.txt'), new Date().toISOString() + ' saved ' + saveCalls.length + ' times in a minute, from:\r\n' + new Error().stack + '\r\n'); } catch (x) {} } }
+  if (!saveTimer) saveTimer = setTimeout(writeCfgNow, 2000); }
 // where the other switched-on overlays are (the live window if it's open, else the saved spot)
 function ovRects(except) {
   const out = [];
@@ -340,7 +351,7 @@ ipcMain.handle('team:cloudLeave', () => TC.leave());
 ipcMain.handle('team:cloudCopyOld', () => TC.copyOld());
 const safeRel = (rel) => { const p = path.normalize(String(rel || '')).replace(/^([\\/])+/, ''); if (!p || p.includes('..') || path.isAbsolute(p)) throw new Error('bad path'); return p; };
 teamHandle('team:get', () => ({ dir: teamDir(), driver: cfg.settings.teamDriver || '', auto: cfg.settings.teamAuto !== false, eventDir: eventDir() }));
-teamHandle('team:set', (_e, patch) => { for (const k of ['teamDriver', 'teamAuto']) if (patch && patch[k] !== undefined) cfg.settings[k] = patch[k]; saveCfg(); return true; });
+teamHandle('team:set', (_e, patch) => { for (const k of ['teamDriver', 'teamAuto']) if (patch && patch[k] !== undefined) cfg.settings[k] = patch[k]; saveCfg(); TC.remember(); return true; });
 teamHandle('team:choose', async () => {
   const { dialog } = require('electron');
   const r = await dialog.showOpenDialog(main, { title: 'Team folder (e.g. a shared Google Drive folder)', properties: ['openDirectory', 'createDirectory'], defaultPath: teamDir() || app.getPath('home') });
@@ -587,7 +598,7 @@ ipcMain.handle('update:install', () => updater.install());
 // ---------- start ----------
 app.on('second-instance', showMain);
 app.on('window-all-closed', (e) => e.preventDefault());
-app.on('before-quit', () => { app.isQuitting = true; if (bridge) try { bridge.kill(); } catch (e) {} });
+app.on('before-quit', () => { app.isQuitting = true; writeCfgNow(); if (bridge) try { bridge.kill(); } catch (e) {} });
 app.on('will-quit', () => globalShortcut.unregisterAll());
 
 app.whenReady().then(async () => {
