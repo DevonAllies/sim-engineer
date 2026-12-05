@@ -45,8 +45,9 @@ const toLocal=p=>{ const o=scr(); return {x:p.x-o.x, y:p.y-o.y}; }, toScreen=p=>
 function vanish(){
   if (CAL && CAL.H) return CAL.H;
   const d=VIEW&&VIEW.display||{x:0,y:0,width:screen.width,height:screen.height};
-  const vy=VIEW&&Number.isFinite(VIEW.vanishY)?VIEW.vanishY:0.5;
-  return {x:d.x+d.width/2, y:d.y+d.height*vy}; }
+  // DrivingVanishY isn't a plain fraction of the screen (0.38 in app.ini put the horizon at about 53% down in a real screenshot),
+  // so it starts at mid-screen and the H handle sets it per car
+  return {x:d.x+d.width/2, y:d.y+d.height*0.5}; }
 // default handle spots, to drag from: low on the screen, either side
 function handle(side){
   if (CAL && CAL[side]) return CAL[side];
@@ -57,11 +58,15 @@ function load(){ CAL=null; if (car && window.se && window.se.learnKvGet) window.
 // ---- drawing ----
 function draw(){
   const W=cv.width=innerWidth*devicePixelRatio, H=cv.height=innerHeight*devicePixelRatio; c.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0); c.clearRect(0,0,innerWidth,innerHeight);
-  const show = edit || (onTrack && CAL && (CAL.L||CAL.R));
+  const show = edit || onTrack;
   if (!show) return;
-  const V=toLocal(vanish());
+  const V=toLocal(vanish()), unset=["L","R"].filter(k=>!CAL||!CAL[k]);
+  // a side not set yet still shows, faint, from its starting spot, with a note on how to set it
+  if (!edit && unset.length){ const t=`Tyre lines: ${unset.length===2?"not set":unset[0]==="L"?"left not set":"right not set"} for this car. Park with a tyre on a painted line, then Move / resize overlays and drag ${unset.join(" and ")} onto it.`;
+    c.font="12px system-ui"; c.textAlign="center"; c.textBaseline="top"; const w=c.measureText(t).width+16, x=innerWidth/2;
+    c.fillStyle="rgba(14,16,21,.8)"; c.fillRect(x-w/2, 8, w, 22); c.fillStyle="#ffd84d"; c.fillText(t, x, 12); }
   for (const side of ["L","R"]){
-    const h=handle(side); if (!edit && (!CAL || !CAL[side])) continue;
+    const h=handle(side);
     const P=toLocal(h), dx=P.x-V.x, dy=P.y-V.y; if (dy<=4) continue;
     // a short piece of the ray: from 60% of the way out from the horizon (further up the road) to 140% (closer to the car)
     const a={x:V.x+dx*0.6, y:V.y+dy*0.6}, b={x:V.x+dx*1.4, y:V.y+dy*1.4};
@@ -80,19 +85,26 @@ function steps(){
   const L=CAL&&CAL.L, R=CAL&&CAL.R;
   $("car").textContent = car ? "· "+car : "· waiting for iRacing";
   $("step").textContent = !car ? "Get in the car to set the lines for it." : L&&R ? "Both lines set for this car. Lock overlays when you're done." : L ? "Left set. Now the right: put the right tyres on a line and drag R onto it." : R ? "Right set. Now the left: put the left tyres on a line and drag L onto it." : "Not set for this car yet.";
-  const v=VIEW||{}; $("src").textContent = CAL&&CAL.H ? "Horizon: your H handle." : Number.isFinite(v.vanishY) ? `Horizon from iRacing's driving view (DrivingVanishY ${v.vanishY}${Number.isFinite(v.heightAdj)?`, eye height ${v.heightAdj>=0?"+":""}${(v.heightAdj*100).toFixed(1)} cm`:""}). If you change your seat or view in iRacing, set the lines again.` : "iRacing's driving view wasn't found, so the horizon starts at mid-screen: drag H to where the lines meet.";
+  const v=VIEW||{}; $("src").textContent = (CAL&&CAL.H ? "Horizon: your H handle." : "Horizon starts at mid-screen: drag H to where the road's edges meet in the distance (on a straight).") + " If you change your seat or view in iRacing, set the lines again.";
 }
 // ---- edit mode: the window lets the mouse through except over the handles and the panel ----
 function setCapture(on){ if (on===capturing) return; capturing=on; if (window.se && window.se.overlayMouse) window.se.overlayMouse(on); }
 function hit(x,y){ const pts={H:toLocal(vanish()), L:toLocal(handle("L")), R:toLocal(handle("R"))};
-  for (const [k,p] of Object.entries(pts)) if (Math.hypot(p.x-x,p.y-y)<=14) return k; return null; }
-const overPanel=e=>$("panel").contains(e.target);
+  for (const [k,p] of Object.entries(pts)) if (Math.hypot(p.x-x,p.y-y)<=16) return k;
+  // or anywhere on a line: grab it there (the handle jumps to the mouse; the line still runs from the horizon through it)
+  const V=pts.H; for (const k of ["L","R"]){ const P=pts[k], dx=P.x-V.x, dy=P.y-V.y, a={x:V.x+dx*0.6,y:V.y+dy*0.6}, b={x:V.x+dx*1.4,y:V.y+dy*1.4};
+    const L2=(b.x-a.x)**2+(b.y-a.y)**2, t=L2?Math.max(0,Math.min(1,((x-a.x)*(b.x-a.x)+(y-a.y)*(b.y-a.y))/L2)):0;
+    if (Math.hypot(a.x+t*(b.x-a.x)-x, a.y+t*(b.y-a.y)-y)<=10) return k; }
+  return null; }
+const overPanel=e=>e.target instanceof Node && $("panel").contains(e.target);
 addEventListener("mousemove", e=>{
   if (!edit) return;
   if (drag){ const s=toScreen({x:e.clientX, y:e.clientY}); CAL=CAL||{}; CAL[drag.k]={x:Math.round(s.x), y:Math.round(s.y)}; draw(); steps(); return; }
   const h=hit(e.clientX,e.clientY); if (h!==hover){ hover=h; draw(); }
   setCapture(!!h || overPanel(e)); });
-addEventListener("mousedown", e=>{ if (!edit) return; const h=hit(e.clientX,e.clientY); if (h){ drag={k:h}; e.preventDefault(); } });
+addEventListener("mousedown", e=>{ if (!edit || overPanel(e)) return; const h=hit(e.clientX,e.clientY); if (h){ drag={k:h}; e.preventDefault();
+  const s=toScreen({x:e.clientX, y:e.clientY}); CAL=CAL||{}; CAL[h]={x:Math.round(s.x), y:Math.round(s.y)}; draw(); steps(); } });
+document.body.style.cursor="default"; addEventListener("mousemove", e=>{ if (edit) document.body.style.cursor = drag||hit(e.clientX,e.clientY) ? "grab" : "default"; });
 addEventListener("mouseup", ()=>{ if (drag){ drag=null; save(); draw(); steps(); } });
 addEventListener("mouseleave", ()=>{ if (!drag){ hover=null; setCapture(false); draw(); } });
 for (const [id,k] of [["clrL","L"],["clrR","R"],["clrH","H"]]) $(id).onclick=()=>{ if (CAL){ delete CAL[k]; save(); } draw(); steps(); };

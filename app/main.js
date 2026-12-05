@@ -137,7 +137,7 @@ function openOverlay(id) {
   });
   w.setAlwaysOnTop(true, 'screen-saver');
   w.setMinimumSize(120, 60);   // free resize: any width and height
-  if (d.wide && editMode) w.setIgnoreMouseEvents(true, { forward: true }); else w.setIgnoreMouseEvents(!editMode);
+  w.setIgnoreMouseEvents(!editMode);
   w.setOpacity(c.opacity || 1);
   w.loadURL(url(d.url + '?id=' + id + '&units=' + encodeURIComponent(c.units || 'kPa') + '&numbers=' + (c.numbers ? 1 : 0)));
   w.webContents.on('did-finish-load', () => w.webContents.send('overlay-style', styleOf(c)));
@@ -190,7 +190,9 @@ ipcMain.handle('radio:set', (_e, patch) => {
 });
 function setEditMode(on) {
   editMode = on;
-  for (const [id, w] of Object.entries(wins)) { if (OVERLAYS[id] && OVERLAYS[id].wide && on) w.setIgnoreMouseEvents(true, { forward: true }); else w.setIgnoreMouseEvents(!on); w.setFocusable(on); w.webContents.send('edit-mode', on); }
+  for (const w of Object.values(wins)) { w.setIgnoreMouseEvents(!on); w.setFocusable(on); w.webContents.send('edit-mode', on); }
+  // a wide overlay (Tyre lines) takes the mouse too while editing: the other overlays go above it so they can still be moved
+  if (on) for (const [id, w] of Object.entries(wins)) if (!(OVERLAYS[id] && OVERLAYS[id].wide)) { try { w.moveTop(); } catch (e) {} }
   if (main) main.webContents.send('edit-mode', on);
   buildTrayMenu();
 }
@@ -238,7 +240,7 @@ ipcMain.handle('iracing:view', () => {
   const ai = rd('app.ini'), mi = rd('rendererDX11Monitor.ini'), d = screen.getPrimaryDisplay();
   return { vanishY: num(ai, 'DrivingVanishY'), heightAdj: num(ai, 'driverHeightAdj'), camFov: num(ai, 'drivingCamFOV'), viewDist: num(mi, 'ViewingDist'), screenW: num(mi, 'ScreenWidth'), display: d.bounds };
 });
-ipcMain.handle('overlay:mouse', (e, on) => { const w = BrowserWindow.fromWebContents(e.sender); if (!w || !editMode) return; if (on) w.setIgnoreMouseEvents(false); else w.setIgnoreMouseEvents(true, { forward: true }); });
+ipcMain.handle('overlay:mouse', () => {});   // no longer used (0.16.11 passed the mouse through and took it over the handles; that didn't work over iRacing)
 ipcMain.handle('overlay:edit', (_e, on) => { setEditMode(!!on); return editMode; });
 ipcMain.handle('settings:get', (_e, k) => cfg.settings[k]);
 ipcMain.handle('settings:set', (_e, k, v) => { cfg.settings[k] = v; saveCfg(); return v; });
