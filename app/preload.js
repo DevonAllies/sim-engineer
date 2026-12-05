@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('se', {
   editMode: (on) => ipcRenderer.invoke('overlay:edit', on),
   onEditMode: (cb) => ipcRenderer.on('edit-mode', (_e, on) => cb(on)),
   onStyle: (cb) => ipcRenderer.on('overlay-style', (_e, s) => cb(s)),
+  overlayMouse: (on) => ipcRenderer.invoke('overlay:mouse', !!on),
+  iracingView: () => ipcRenderer.invoke('iracing:view'),
   onOverlaysChanged: (cb) => ipcRenderer.on('overlays-changed', () => cb()),
   openLogos: () => ipcRenderer.invoke('logos:open'),
   publishPlan: (p) => ipcRenderer.invoke('plan:publish', p),

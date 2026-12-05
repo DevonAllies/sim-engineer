@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tyre lines</title>
+<style>
+:root{--ink:#eef0f4;--muted:#9aa3b2;--accent:#ff6a4d;--line:#ffd84d}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:transparent;overflow:hidden;height:100%}
+body{font:12px/1.35 system-ui,"Segoe UI",sans-serif;color:var(--ink);user-select:none}
+#cv{position:absolute;inset:0;width:100%;height:100%}
+body.edit #frame{position:absolute;inset:0;outline:2px dashed var(--accent);outline-offset:-2px;pointer-events:none}
+#panel{display:none;position:absolute;left:50%;top:10px;transform:translateX(-50%);width:min(560px,92%);background:rgba(14,16,21,.92);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:8px 10px}
+body.edit #panel{display:block}
+#panel b{color:var(--accent);letter-spacing:.08em;font-size:11px}
+#panel p{margin:4px 0 0;color:var(--muted)}
+#panel p.now{color:var(--ink)}
+#grip{float:right;cursor:move;-webkit-app-region:drag;padding:0 6px;color:var(--muted)}
+#panel button{margin:6px 6px 0 0;font:inherit;font-size:11px;background:#262b36;color:var(--ink);border:1px solid rgba(255,255,255,.15);border-radius:6px;padding:2px 8px;cursor:pointer;-webkit-app-region:no-drag}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="frame"></div>
+<div id="panel">
+  <span id="grip" title="Drag to move">⠿ move</span><b>TYRE LINES</b> <span class="k" id="car" style="color:var(--muted)"></span>
+  <p class="now" id="step"></p>
+  <p>Park in the pits with the outside edge of a tyre on a painted line (the pit lane line works). Drag that side's handle onto the line a little way ahead of the car. Then do the other side. Optional: drag the H (horizon) handle to where the painted lines meet in the distance.</p>
+  <p id="src"></p>
+  <button id="clrL">Reset left</button><button id="clrR">Reset right</button><button id="clrH">Reset horizon</button>
+</div>
+<script>
+"use strict";
+// Two thin lines on the road, one for the outside edge of each tyre, so you can see whether you use the whole track.
+// The camera is fixed to the car (iRacing: head stays with the car), so a line on the ground running forward from a tyre's outside
+// edge is a fixed ray on screen, from the vanishing point (where parallel lines on the road meet: the horizon straight ahead)
+// through any point on that line. The horizon comes from iRacing's driving view (app.ini DrivingVanishY); each side needs one
+// point, set once per car, because the eye position in each car isn't published. Saved per car in screen coordinates.
+const $=id=>document.getElementById(id), cv=$("cv"), c=cv.getContext("2d");
+let edit=false, VIEW=null, CAL=null, car="", onTrack=false, drag=null, hover=null, capturing=false;
+if (window.se){ window.se.onEditMode(on=>{ edit=on; document.body.classList.toggle("edit",on); setCapture(false); draw(); }); }
+const scr=()=>({x:window.screenX, y:window.screenY});
+const toLocal=p=>{ const o=scr(); return {x:p.x-o.x, y:p.y-o.y}; }, toScreen=p=>{ const o=scr(); return {x:p.x+o.x, y:p.y+o.y}; };
+// vanishing point in screen coordinates: your own H handle, else iRacing's DrivingVanishY on the main screen (fraction from the top)
+function vanish(){
+  if (CAL && CAL.H) return CAL.H;
+  const d=VIEW&&VIEW.display||{x:0,y:0,width:screen.width,height:screen.height};
+  const vy=VIEW&&Number.isFinite(VIEW.vanishY)?VIEW.vanishY:0.5;
+  return {x:d.x+d.width/2, y:d.y+d.height*vy}; }
+// default handle spots, to drag from: low on the screen, either side
+function handle(side){
+  if (CAL && CAL[side]) return CAL[side];
+  const V=vanish(), d=VIEW&&VIEW.display||{x:0,y:0,width:screen.width,height:screen.height};
+  return {x:V.x+(side==="L"?-1:1)*d.width*0.22, y:V.y+(d.y+d.height-V.y)*0.55, def:true}; }
+function save(){ if (car && window.se && window.se.learnKvPut) window.se.learnKvPut("tyrelines", car, CAL).catch(()=>{}); }
+function load(){ CAL=null; if (car && window.se && window.se.learnKvGet) window.se.learnKvGet("tyrelines", car).then(v=>{ CAL=v&&typeof v==="object"?v:null; draw(); }).catch(()=>{}); }
+// ---- drawing ----
+function draw(){
+  const W=cv.width=innerWidth*devicePixelRatio, H=cv.height=innerHeight*devicePixelRatio; c.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0); c.clearRect(0,0,innerWidth,innerHeight);
+  const show = edit || (onTrack && CAL && (CAL.L||CAL.R));
+  if (!show) return;
+  const V=toLocal(vanish());
+  for (const side of ["L","R"]){
+    const h=handle(side); if (!edit && (!CAL || !CAL[side])) continue;
+    const P=toLocal(h), dx=P.x-V.x, dy=P.y-V.y; if (dy<=4) continue;
+    // a short piece of the ray: from 60% of the way out from the horizon (further up the road) to 140% (closer to the car)
+    const a={x:V.x+dx*0.6, y:V.y+dy*0.6}, b={x:V.x+dx*1.4, y:V.y+dy*1.4};
+    c.lineCap="round";
+    c.strokeStyle="rgba(0,0,0,.55)"; c.lineWidth=5; c.beginPath(); c.moveTo(a.x,a.y); c.lineTo(b.x,b.y); c.stroke();
+    c.strokeStyle=h.def?"rgba(255,216,77,.45)":"rgba(255,216,77,.95)"; c.lineWidth=2.5; c.beginPath(); c.moveTo(a.x,a.y); c.lineTo(b.x,b.y); c.stroke();
+    if (edit){ // the guide line to the horizon, and the handle
+      c.setLineDash([4,6]); c.strokeStyle="rgba(255,255,255,.35)"; c.lineWidth=1; c.beginPath(); c.moveTo(V.x,V.y); c.lineTo(b.x,b.y); c.stroke(); c.setLineDash([]);
+      dot(P, side, hover===side||(drag&&drag.k===side)); }
+  }
+  if (edit) dot(V, "H", hover==="H"||(drag&&drag.k==="H"));
+}
+function dot(p, label, hot){ c.fillStyle=hot?"#ff6a4d":"rgba(255,106,77,.8)"; c.beginPath(); c.arc(p.x,p.y,hot?10:8,0,7); c.fill(); c.strokeStyle="#0e1015"; c.lineWidth=2; c.stroke();
+  c.fillStyle="#fff"; c.font="bold 10px system-ui"; c.textAlign="center"; c.textBaseline="middle"; c.fillText(label,p.x,p.y+0.5); }
+function steps(){
+  const L=CAL&&CAL.L, R=CAL&&CAL.R;
+  $("car").textContent = car ? "· "+car : "· waiting for iRacing";
+  $("step").textContent = !car ? "Get in the car to set the lines for it." : L&&R ? "Both lines set for this car. Lock overlays when you're done." : L ? "Left set. Now the right: put the right tyres on a line and drag R onto it." : R ? "Right set. Now the left: put the left tyres on a line and drag L onto it." : "Not set for this car yet.";
+  const v=VIEW||{}; $("src").textContent = CAL&&CAL.H ? "Horizon: your H handle." : Number.isFinite(v.vanishY) ? `Horizon from iRacing's driving view (DrivingVanishY ${v.vanishY}${Number.isFinite(v.heightAdj)?`, eye height ${v.heightAdj>=0?"+":""}${(v.heightAdj*100).toFixed(1)} cm`:""}). If you change your seat or view in iRacing, set the lines again.` : "iRacing's driving view wasn't found, so the horizon starts at mid-screen: drag H to where the lines meet.";
+}
+// ---- edit mode: the window lets the mouse through except over the handles and the panel ----
+function setCapture(on){ if (on===capturing) return; capturing=on; if (window.se && window.se.overlayMouse) window.se.overlayMouse(on); }
+function hit(x,y){ const pts={H:toLocal(vanish()), L:toLocal(handle("L")), R:toLocal(handle("R"))};
+  for (const [k,p] of Object.entries(pts)) if (Math.hypot(p.x-x,p.y-y)<=14) return k; return null; }
+const overPanel=e=>$("panel").contains(e.target);
+addEventListener("mousemove", e=>{
+  if (!edit) return;
+  if (drag){ const s=toScreen({x:e.clientX, y:e.clientY}); CAL=CAL||{}; CAL[drag.k]={x:Math.round(s.x), y:Math.round(s.y)}; draw(); steps(); return; }
+  const h=hit(e.clientX,e.clientY); if (h!==hover){ hover=h; draw(); }
+  setCapture(!!h || overPanel(e)); });
+addEventListener("mousedown", e=>{ if (!edit) return; const h=hit(e.clientX,e.clientY); if (h){ drag={k:h}; e.preventDefault(); } });
+addEventListener("mouseup", ()=>{ if (drag){ drag=null; save(); draw(); steps(); } });
+addEventListener("mouseleave", ()=>{ if (!drag){ hover=null; setCapture(false); draw(); } });
+for (const [id,k] of [["clrL","L"],["clrR","R"],["clrH","H"]]) $(id).onclick=()=>{ if (CAL){ delete CAL[k]; save(); } draw(); steps(); };
+// ---- telemetry: only which car, and whether it's on track ----
+const TYPES={0:"getUint8",1:"getUint8",2:"getInt32",3:"getUint32",4:"getFloat32",5:"getFloat64"};
+const cstr=b=>{ let s=""; for (const x of b){ if(!x) break; s+=String.fromCharCode(x);} return s; };
+function parseMeta(buf){ const dv=new DataView(buf), i32=o=>dv.getInt32(o,true), vars={};
+  for (let i=0;i<i32(24);i++){ const o=i32(28)+i*144; vars[cstr(new Uint8Array(buf,o+16,32))]={type:i32(o),off:i32(o+4),count:i32(o+8)}; }
+  const yaml=cstr(new Uint8Array(buf,i32(20),i32(16))), idx=(yaml.match(/DriverCarIdx:\s*(\d+)/)||[])[1];
+  let cp=""; if (idx!==undefined){ const m=yaml.match(new RegExp("\\n\\s*- CarIdx:\\s*"+idx+"\\s*\\n[\\s\\S]*?CarPath:\\s*(\\S+)")); if (m) cp=m[1]; }
+  return {vars, bufLen:i32(36), car:cp}; }
+const S={meta:null, gen:null, next:-60};
+async function poll(){
+  let was=onTrack;
+  try{
+    const st=await (await fetch("/live/status",{cache:"no-store"})).json();
+    if (st.gen>0 && st.gen!==S.gen){ const r=await fetch("/live/meta",{cache:"no-store"}); if (r.ok){ S.gen=+r.headers.get("X-Gen"); S.meta=parseMeta(await r.arrayBuffer()); S.next=-60;
+      if (S.meta.car && S.meta.car!==car){ car=S.meta.car; load(); steps(); } } }
+    if (S.meta && st.total>0){ const r=await fetch("/live/data?max=60&from="+S.next,{cache:"no-store"});
+      if (+r.headers.get("X-Gen")===S.gen){ const b=await r.arrayBuffer(); S.next=+r.headers.get("X-Next"); const n=Math.floor(b.byteLength/S.meta.bufLen), v=S.meta.vars.IsOnTrack;
+        if (n && v){ const dv=new DataView(b); onTrack=!!dv[TYPES[v.type]]((n-1)*S.meta.bufLen+v.off,true); } } }
+    else onTrack=false;
+  }catch(e){ onTrack=false; }
+  if (onTrack!==was) draw();
+  setTimeout(poll, 250);
+}
+addEventListener("resize", draw);
+// the window can be moved (handles are in screen coordinates, so the lines stay put on screen)
+let lastPos=""; setInterval(()=>{ const p=window.screenX+","+window.screenY; if (p!==lastPos){ lastPos=p; draw(); } }, 500);
+(async()=>{ try { if (window.se && window.se.iracingView) VIEW=await window.se.iracingView(); } catch(e){} steps(); draw(); poll(); })();
+</script>
+</body>
+</html>

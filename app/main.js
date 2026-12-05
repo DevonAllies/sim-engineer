@@ -23,6 +23,7 @@ const OVERLAYS = {
   garage: { title: 'Garage', desc: 'The changes to make, laid out like the car (LF RF / LR RR). Shows in the garage and pit stall, hidden while you drive. Handy on a single screen.', url: 'overlays/garage.html', w: 440, h: 320 },
   setup: { title: 'Setup', desc: 'What to change before the next run, written for the driver: a status strip (balance, aero, tyres, slides), then each change you switched on with its exact garage clicks, ticked off as your garage matches them, and what you should feel afterwards. Shows in the garage and pit stall, hidden while you drive.', url: 'overlays/setup.html', w: 400, h: 440 },
   traction: { title: 'Traction circle', desc: 'Live grip use while you drive: a dot for where the car is on its grip circle (braking, cornering, accelerating) against the most grip this car has shown at that speed, learned per car and track. Blue = grip left (under-driving), green = on the limit, red = sliding (over-driving). After every corner: under, on or over the limit. Shows on track, hidden in the garage.', url: 'overlays/traction.html', w: 280, h: 360 },
+  tyres: { title: 'Tyre lines', desc: 'Two thin lines on the road ahead, one for the outside edge of each tyre, so you can see if you use the whole track (kerb to kerb, white line to white line). Set once per car in the pits: park with a tyre on a painted line and drag its two handles onto the line (Move / resize overlays). Fixed to the car, so they follow your seat position and field of view. Shows on track.', url: 'overlays/tyres.html', w: 900, h: 420, wide: true },
   testprog: { title: 'Test step', desc: 'The test programme step to set up: what to change from the baseline, a live check that the garage matches, and the baseline values. Shows in the garage and pit stall, hidden while you drive.', url: 'overlays/testprog.html', w: 400, h: 460 },
 };
 
@@ -49,7 +50,7 @@ function saveCfg() {
 // where the other switched-on overlays are (the live window if it's open, else the saved spot)
 function ovRects(except) {
   const out = [];
-  for (const [k, o] of Object.entries(cfg.overlays || {})) { if (k === except || !o || !o.enabled || !OVERLAYS[k]) continue;
+  for (const [k, o] of Object.entries(cfg.overlays || {})) { if (k === except || !o || !o.enabled || !OVERLAYS[k] || OVERLAYS[k].wide) continue;
     const b = wins[k] && !wins[k].isDestroyed() ? wins[k].getBounds() : { x: o.x, y: o.y, width: o.w, height: o.h }; out.push(b); }
   return out; }
 const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
@@ -67,7 +68,9 @@ function freeSpot(id, w, h) {
 function buried(id, c) { const r = { x: c.x, y: c.y, width: c.w, height: c.h }; return ovRects(id).some(o => overlapArea(r, o) > 0.5 * c.w * c.h); }
 function ovCfg(id) {
   if (!cfg.overlays[id]) {
-    const d = OVERLAYS[id], p = freeSpot(id, d.w, d.h);   // new overlays start where no other overlay is
+    const d = OVERLAYS[id], wa = screen.getPrimaryDisplay().workArea;
+    const p = d.wide ? { x: wa.x, y: wa.y + Math.round(wa.height * 0.45) } : freeSpot(id, d.w, d.h);   // new overlays start where no other overlay is (a wide one: the lower part of the main screen)
+    if (d.wide) { d.w = wa.width; d.h = Math.round(wa.height * 0.55); }
     cfg.overlays[id] = { enabled: id === 'garage',   // the garage list is on by default (single-screen users need it)
       x: p.x, y: p.y, w: d.w, h: d.h, opacity: 1, units: 'kPa' };
     saveCfg();
@@ -134,7 +137,7 @@ function openOverlay(id) {
   });
   w.setAlwaysOnTop(true, 'screen-saver');
   w.setMinimumSize(120, 60);   // free resize: any width and height
-  w.setIgnoreMouseEvents(!editMode);
+  if (d.wide && editMode) w.setIgnoreMouseEvents(true, { forward: true }); else w.setIgnoreMouseEvents(!editMode);
   w.setOpacity(c.opacity || 1);
   w.loadURL(url(d.url + '?id=' + id + '&units=' + encodeURIComponent(c.units || 'kPa') + '&numbers=' + (c.numbers ? 1 : 0)));
   w.webContents.on('did-finish-load', () => w.webContents.send('overlay-style', styleOf(c)));
@@ -187,7 +190,7 @@ ipcMain.handle('radio:set', (_e, patch) => {
 });
 function setEditMode(on) {
   editMode = on;
-  for (const w of Object.values(wins)) { w.setIgnoreMouseEvents(!on); w.setFocusable(on); w.webContents.send('edit-mode', on); }
+  for (const [id, w] of Object.entries(wins)) { if (OVERLAYS[id] && OVERLAYS[id].wide && on) w.setIgnoreMouseEvents(true, { forward: true }); else w.setIgnoreMouseEvents(!on); w.setFocusable(on); w.webContents.send('edit-mode', on); }
   if (main) main.webContents.send('edit-mode', on);
   buildTrayMenu();
 }
@@ -228,6 +231,14 @@ ipcMain.handle('overlay:set', (_e, id, patch) => {
   return c;
 });
 ipcMain.handle('overlay:reset', (_e, id) => { delete cfg.overlays[id]; const en = true; ovCfg(id).enabled = en; saveCfg(); closeOverlay(id); applyOverlays(); });
+// iRacing's driving view (DocumentsiRacingapp.ini and rendererDX11Monitor.ini): where the horizon sits on screen, eye height, field of view
+ipcMain.handle('iracing:view', () => {
+  const dir = path.join(app.getPath('documents'), 'iRacing'), rd = f => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); } catch (e) { return ''; } };
+  const num = (txt, k) => { const m = txt.match(new RegExp('^\\s*' + k + '\\s*=\\s*(-?[\\d.]+)', 'mi')); return m ? +m[1] : null; };
+  const ai = rd('app.ini'), mi = rd('rendererDX11Monitor.ini'), d = screen.getPrimaryDisplay();
+  return { vanishY: num(ai, 'DrivingVanishY'), heightAdj: num(ai, 'driverHeightAdj'), camFov: num(ai, 'drivingCamFOV'), viewDist: num(mi, 'ViewingDist'), screenW: num(mi, 'ScreenWidth'), display: d.bounds };
+});
+ipcMain.handle('overlay:mouse', (e, on) => { const w = BrowserWindow.fromWebContents(e.sender); if (!w || !editMode) return; if (on) w.setIgnoreMouseEvents(false); else w.setIgnoreMouseEvents(true, { forward: true }); });
 ipcMain.handle('overlay:edit', (_e, on) => { setEditMode(!!on); return editMode; });
 ipcMain.handle('settings:get', (_e, k) => cfg.settings[k]);
 ipcMain.handle('settings:set', (_e, k, v) => { cfg.settings[k] = v; saveCfg(); return v; });
