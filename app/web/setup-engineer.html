@@ -562,6 +562,21 @@ function settingsFor(run){
   return S;
 }
 
+// how much of each lap you spent within 1 s of a car ahead (share of the lap, 0–1), from every car's track position.
+// Only the live data has the other cars; the full recording that replaces a live stint gets the live stint's answer (run.traffic).
+function trafficOf(run, laps){
+  if (run.traffic) return run.traffic;
+  const C=run.cars, ch=run.ch; if (!C || !C.t || C.t.length<50 || !ch.SessionTime || !ch.LapDistPct || !ch.Speed) return null;
+  const me=+((run.info.DriverInfo||{}).DriverCarIdx), L=(parseFloat((run.info.WeekendInfo||{}).TrackLength)||0)*1000; if (!(L>0)) return null;
+  const out={}, step=Math.max(1, Math.round(run.tick/5)); let ci=0;
+  for (const l of [...laps].sort((a,b)=>a.s-b.s)){ let n=0, inT=0;
+    for (let j=l.s;j<l.e;j+=step){ const t=ch.SessionTime[j], v=ch.Speed[j]; if (!(v>15)) continue;
+      while (ci<C.t.length-1 && C.t[ci+1]<=t) ci++; if (Math.abs(C.t[ci]-t)>0.5) continue;
+      const P=C.pct[ci], B=C.bad[ci], my=ch.LapDistPct[j]; let gap=Infinity;
+      for (let i=0;i<P.length;i++){ if (i===me || B[i] || !(P[i]>=0)) continue; const s=(((P[i]-my)%1+1)%1)*L/v; if (s>0.02 && s<gap) gap=s; }
+      n++; if (gap<1.0) inT++; }
+    if (n>20) out[l.lap]=+(inT/n).toFixed(2); }
+  return out; }
 function analyze(run){
   const ch=run.ch, n=run.n, S=settingsFor(run);
   const A = {warnings:[]};
@@ -601,6 +616,14 @@ function analyze(run){
   laps.forEach(l=>{ l.best = l===best; l.rep = rep.includes(l); });
   A.laps=laps; A.best=best; A.rep=rep;
   A.endTyres = endTyres(run, rep);   // tyre temps: average over the clean laps (garage reading only as a fallback)
+  // laps in traffic (a quarter of the lap or more within 1 s of a car ahead): dirty air takes front grip, so they'd read as understeer.
+  // They stay in for fuel, lap time and tyres (A.repAll) and come out of the balance, aero and handling analysis.
+  A.repAll=rep; A.trafficMap=null; A.traffic=[];
+  try { const T=trafficOf(run, laps); if (T){ A.trafficMap=T; A.traffic=rep.filter(l=>(T[l.lap]||0)>=0.25);
+      if (A.traffic.length){ const keep=rep.filter(l=>!A.traffic.includes(l));
+        if (keep.length){ rep=keep; A.rep=rep; laps.forEach(l=>{ l.rep=rep.includes(l); l.traffic=A.traffic.includes(l); }); }
+        else { A.balSkip=true; laps.forEach(l=>{ l.traffic=A.traffic.includes(l); }); }
+        A.warnings.push(`In traffic (within 1 s of a car ahead for a good part of the lap), so left out of the balance, aero and handling learning, still counted for fuel, lap time and tyres: ${A.traffic.map(l=>`lap ${l.lap} (${Math.round(T[l.lap]*100)}% of it)`).join(", ")}${A.balSkip?". Every clean lap was in traffic, so this stint teaches nothing about the balance.":"."}`); } } } catch(e){}
   // TC / ABS changed in the car during the run: judge them only on the laps driven at the value you have NOW
   // (otherwise the laps before the change keep asking for "one more")
   const atCurrent = k => { if (!ch[k] || !n) return null; const cur=ch[k][n-1];
@@ -902,11 +925,11 @@ function analyze(run){
 
   // ---- fuel ----
   if (ch.FuelLevel){
-    const use = rep.map(l=>ch.FuelLevel[l.s]-ch.FuelLevel[l.e-1]).filter(x=>x>0.3 && x<20);
+    const use = (A.repAll||rep).map(l=>ch.FuelLevel[l.s]-ch.FuelLevel[l.e-1]).filter(x=>x>0.3 && x<20);   // traffic laps count for fuel
     A.fuelPerLap = use.length? median(use) : NaN;
   }
-  A.lapMed = median(rep.map(l=>l.time));
-  if (ch.FuelLevel){ const fl=[]; for (const l of rep) for (let j=l.s;j<l.e;j+=30) fl.push(ch.FuelLevel[j]); A.avgFuel=mean(fl); }
+  A.lapMed = median((A.repAll||rep).map(l=>l.time));
+  if (ch.FuelLevel){ const fl=[]; for (const l of (A.repAll||rep)) for (let j=l.s;j<l.e;j+=30) fl.push(ch.FuelLevel[j]); A.avgFuel=mean(fl); }
   // out lap: from leaving the pit box (or pit exit) to the start/finish line: how much of a lap it is and the fuel it takes
   if (ch.FuelLevel && ch.OnPitRoad){
     let out=null;
@@ -5227,6 +5250,8 @@ async function loadStintIbt(run, tries, lastSize, force){
     const r0=await fetch("/api/file?name="+encodeURIComponent(f.name)); if (!r0.ok) return;
     const r=finishRun(parseIBT(await r0.arrayBuffer(), f.name), f.name);
     r.short = run.short.replace(/^Live/,"Stint").replace(" ✓","") + " · full data";
+    // the recording has no other cars: which laps were in traffic comes from the live stint
+    try { const A0=run.A && !run.A.error ? run.A : analyze(run); if (A0.trafficMap) r.traffic=A0.trafficMap; } catch(e){}
     runs.push(r); run.fullLoaded=true; run.ibtWaiting=false;
     if (runs[current]===run) current=runs.length-1;   // you were looking at that stint: show the full-data version
     learnLive(r);
@@ -6072,11 +6097,11 @@ function learnRecord(run, A, opts){
   const num = v => Number.isFinite(v) ? +v.toFixed(3) : null;
   const rec = {id:`${run.carPath}|${track}|${A.best.time.toFixed(3)}`, car:run.carPath, carName:run.carName, track,
     trackName:((wi.TrackDisplayName||wi.TrackName||"")+(typeof wi.TrackConfigName==="string"&&wi.TrackConfigName?" "+wi.TrackConfigName:"")).trim(),
-    date, session:run.sessionType, setupName:setupName(run).name, laps:A.rep.length, best:num(A.best.time), med:num(median(times)), sd:num(sd),
-    bal:{entry:learnPhase(A,"entry"), mid:learnPhase(A,"mid"), exit:learnPhase(A,"exit"), slow:num(A.lowSpeed&&A.lowSpeed.med), fast:num(A.highSpeed&&A.highSpeed.med)},
+    date, session:run.sessionType, setupName:setupName(run).name, laps:(A.repAll||A.rep).length, balLaps:A.balSkip?0:A.rep.length, traffic:(A.traffic||[]).length, best:num(A.best.time), med:num(median(times)), sd:num(sd),
+    bal:A.balSkip?null:{entry:learnPhase(A,"entry"), mid:learnPhase(A,"mid"), exit:learnPhase(A,"exit"), slow:num(A.lowSpeed&&A.lowSpeed.med), fast:num(A.highSpeed&&A.highSpeed.med)},
     ...(run.feel?{feel:run.feel, feelDrv:Object.fromEntries(["entry","mid","exit"].filter(k=>run.feel[k]==="us").map(k=>{ const X=feelCheck(run,A,k); return [k, X?+X.share.toFixed(2):0]; }))}:{}),   // how you said it felt, and how much of the understeer was driving
     slides:num(A.events.length/A.rep.length), trackT:parseFloat(wi.TrackSurfaceTemp)||null, airT:parseFloat(wi.TrackAirTemp)||null,
-    fuel:num(A.fuelPerLap), outFuel:num(A.outLapInfo && A.outLapInfo.fuel), setup, live:!!run.live, env:ownEnv(run, A), envV:2, tOff:num(A.tOff), aero:aeroPoint(run, A),
+    fuel:num(A.fuelPerLap), outFuel:num(A.outLapInfo && A.outLapInfo.fuel), setup, live:!!run.live, env:ownEnv(run, A), envV:2, tOff:num(A.tOff), aero:A.balSkip?null:aeroPoint(run, A),
     // tyre temperature (garage-equivalent), hot and starting pressures, and tread used: for the temperature and wear models
     tyreT: A.tw ? {F:num(A.tw.front), R:num(A.tw.rear), sPF:num(parseFloat((SET.press(run,"leftfront")||{}).raw)), sPR:num(parseFloat((SET.press(run,"leftrear")||{}).raw)),
       pF: A.endTyres && A.endTyres.t.LF ? num((A.endTyres.t.LF.hot+A.endTyres.t.RF.hot)/2) : null} : null,
