@@ -9704,7 +9704,7 @@ async function renderOverlays(){
   $("#ovhint").textContent = key ? `Shortcut ${key} switches move mode on and off, even while iRacing has focus.` : "No free keyboard shortcut was found; use this button or the tray icon.";
   $("#ovlist").innerHTML = `<table>${list.map(o=>`<tr>
     <td style="width:36px"><input type="checkbox" data-ov="${o.id}" ${o.enabled?"checked":""}></td>
-    <td><b>${o.title}</b><div class="muted" style="font-size:12px">${o.desc}</div></td>
+    <td><b>${o.title}</b><div class="muted" style="font-size:12px">${o.desc}</div>${o.id==="tyres"?tyreLinesCtl():""}</td>
     <td style="white-space:nowrap" class="muted">Text size <input type="range" min="60" max="250" step="5" value="${Math.round((o.text||1)*100)}" data-sc="${o.id}" style="vertical-align:middle" title="Makes the writing bigger or smaller. The window keeps its size; drag its edges in move mode to resize it."> <span data-scv="${o.id}">${Math.round((o.text||1)*100)}%</span>
       <div style="margin-top:4px">Font <select data-fo="${o.id}">${(o.fonts||["Segoe UI"]).map(f=>`<option ${f===o.font?"selected":""} style="font-family:'${f}'">${f}</option>`).join("")}</select>
       <button class="ghost" data-fit="${o.id}" style="padding:2px 8px" title="Resize the window so it fits the text size again">Fit window to text</button></div></td>
@@ -9720,7 +9720,24 @@ async function renderOverlays(){
   document.querySelectorAll("[data-un]").forEach(s=>s.onchange=()=>window.se.overlaySet(s.dataset.un,{units:s.value}));
   document.querySelectorAll("[data-nu]").forEach(cb=>cb.onchange=()=>window.se.overlaySet(cb.dataset.nu,{numbers:cb.checked}));
   document.querySelectorAll("[data-rs]").forEach(b=>b.onclick=()=>window.se.overlayReset(b.dataset.rs).then(renderOverlays));
+  // Tyre lines: the buttons send a nudge to the overlay (same-origin storage event); it moves the line for the car you're in and saves it
+  document.querySelectorAll("[data-tl]").forEach(b=>b.onclick=()=>{ const [k,dx,dy]=b.dataset.tl.split(","), big=$("#tlbig")&&$("#tlbig").checked?5:1;
+    localStorage.setItem("tyrelines-cmd", JSON.stringify({k, dx:+dx*big, dy:+dy*big, t:Date.now()+Math.random()})); });
+  tyreLinesStatus();
 }
+// the Tyre lines controls (under its row): move each line and the horizon from here, where the mouse always works
+function tyreLinesCtl(){
+  const b=(k,dx,dy,t,title)=>`<button class="ghost" data-tl="${k},${dx},${dy}" style="padding:2px 9px;margin:2px 2px 0 0" title="${title}">${t}</button>`;
+  return `<div style="margin-top:6px;font-size:12px"><b>Set the lines</b> <span class="muted" id="tlstat"></span>
+    <div style="margin-top:3px">Left line ${b("L",-4,0,"◀","Left line outwards")}${b("L",4,0,"▶","Left line inwards")}
+    &nbsp; Right line ${b("R",-4,0,"◀","Right line inwards")}${b("R",4,0,"▶","Right line outwards")}
+    &nbsp; Horizon ${b("H",0,-4,"▲","Horizon up")}${b("H",0,4,"▼","Horizon down")}${b("H",-4,0,"◀","Horizon left")}${b("H",4,0,"▶","Horizon right")}
+    <label style="margin-left:6px"><input type="checkbox" id="tlbig"> big steps</label></div>
+    <div class="muted" style="margin-top:2px">With a tyre on a painted line in the pits, move that side's line until it sits on the painted line. Set the horizon on a straight first, where the road's edges meet. Saved for the car you're in.</div></div>`;
+}
+function tyreLinesStatus(){ const el=$("#tlstat"); if (!el) return; let s=null; try { s=JSON.parse(localStorage.getItem("tyrelines-status")||"null"); } catch(e){}
+  el.textContent = !s || !s.car ? "· get in the car first" : `· ${s.car}: left ${s.L?"set":"not set"}, right ${s.R?"set":"not set"}, horizon ${s.H?"set":"at mid-screen"}`; }
+addEventListener("storage", e=>{ if (e.key==="tyrelines-status") tyreLinesStatus(); });
 async function demoState(){
   try { const st=await (await fetch("/live/status",{cache:"no-store"})).json();
     $("#ovdemo").textContent = st.mode==="replay" ? "Stop demo" : "Demo: play my latest recording"; return st; } catch(e){ return null; }

@@ -25,7 +25,7 @@ body.edit #panel{display:block}
 <div id="panel">
   <span id="grip" title="Drag to move">⠿ move</span><b>TYRE LINES</b> <span class="k" id="car" style="color:var(--muted)"></span>
   <p class="now" id="step"></p>
-  <p>Park in the pits with the outside edge of a tyre on a painted line (the pit lane line works). Drag that side's handle onto the line a little way ahead of the car. Then do the other side. Optional: drag the H (horizon) handle to where the painted lines meet in the distance.</p>
+  <p>Park in the pits with the outside edge of a tyre on a painted line (the pit lane line works). Drag that side's line (or its dot) onto the painted line, then do the other side. If dragging doesn't work over iRacing, use the arrows under Tyre lines in the app's Overlays page instead.</p>
   <p id="src"></p>
   <button id="clrL">Reset left</button><button id="clrR">Reset right</button><button id="clrH">Reset horizon</button>
 </div>
@@ -53,8 +53,16 @@ function handle(side){
   if (CAL && CAL[side]) return CAL[side];
   const V=vanish(), d=VIEW&&VIEW.display||{x:0,y:0,width:screen.width,height:screen.height};
   return {x:V.x+(side==="L"?-1:1)*d.width*0.22, y:V.y+(d.y+d.height-V.y)*0.55, def:true}; }
-function save(){ if (car && window.se && window.se.learnKvPut) window.se.learnKvPut("tyrelines", car, CAL).catch(()=>{}); }
-function load(){ CAL=null; if (car && window.se && window.se.learnKvGet) window.se.learnKvGet("tyrelines", car).then(v=>{ CAL=v&&typeof v==="object"?v:null; draw(); }).catch(()=>{}); }
+function status(){ try { localStorage.setItem("tyrelines-status", JSON.stringify({car, L:!!(CAL&&CAL.L), R:!!(CAL&&CAL.R), H:!!(CAL&&CAL.H), t:Date.now()})); } catch(e){} }
+function save(){ status(); if (car && window.se && window.se.learnKvPut) window.se.learnKvPut("tyrelines", car, CAL).catch(()=>{}); }
+function load(){ CAL=null; status(); if (car && window.se && window.se.learnKvGet) window.se.learnKvGet("tyrelines", car).then(v=>{ CAL=v&&typeof v==="object"?v:null; status(); draw(); steps(); }).catch(()=>{}); }
+// nudges from the app's Overlays page (Tyre lines → Set the lines): move a line or the horizon a few pixels, for the car you're in
+addEventListener("storage", e=>{
+  if (e.key!=="tyrelines-cmd" || !e.newValue || !car) return;
+  let m=null; try { m=JSON.parse(e.newValue); } catch(x){} if (!m || !["L","R","H"].includes(m.k)) return;
+  const p = m.k==="H" ? vanish() : handle(m.k);
+  CAL=CAL||{}; CAL[m.k]={x:Math.round(p.x+(+m.dx||0)), y:Math.round(p.y+(+m.dy||0))};
+  save(); draw(); steps(); });
 // ---- drawing ----
 function draw(){
   const W=cv.width=innerWidth*devicePixelRatio, H=cv.height=innerHeight*devicePixelRatio; c.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0); c.clearRect(0,0,innerWidth,innerHeight);
@@ -62,7 +70,7 @@ function draw(){
   if (!show) return;
   const V=toLocal(vanish()), unset=["L","R"].filter(k=>!CAL||!CAL[k]);
   // a side not set yet still shows, faint, from its starting spot, with a note on how to set it
-  if (!edit && unset.length){ const t=`Tyre lines: ${unset.length===2?"not set":unset[0]==="L"?"left not set":"right not set"} for this car. Park with a tyre on a painted line, then Move / resize overlays and drag ${unset.join(" and ")} onto it.`;
+  if (!edit && unset.length){ const t=`Tyre lines: ${unset.length===2?"not set":unset[0]==="L"?"left not set":"right not set"} for this car. Park with a tyre on a painted line, then move the line onto it: app → Overlays → Tyre lines → Set the lines.`;
     c.font="12px system-ui"; c.textAlign="center"; c.textBaseline="top"; const w=c.measureText(t).width+16, x=innerWidth/2;
     c.fillStyle="rgba(14,16,21,.8)"; c.fillRect(x-w/2, 8, w, 22); c.fillStyle="#ffd84d"; c.fillText(t, x, 12); }
   for (const side of ["L","R"]){
