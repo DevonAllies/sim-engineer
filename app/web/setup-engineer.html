@@ -623,7 +623,7 @@ function analyze(run){
       if (A.traffic.length){ const keep=rep.filter(l=>!A.traffic.includes(l));
         if (keep.length){ rep=keep; A.rep=rep; laps.forEach(l=>{ l.rep=rep.includes(l); l.traffic=A.traffic.includes(l); }); }
         else { A.balSkip=true; laps.forEach(l=>{ l.traffic=A.traffic.includes(l); }); }
-        A.warnings.push(`In traffic (within 1 s of a car ahead for a good part of the lap), so left out of the balance, aero and handling learning, still counted for fuel, lap time and tyres: ${A.traffic.map(l=>`lap ${l.lap} (${Math.round(T[l.lap]*100)}% of it)`).join(", ")}${A.balSkip?". Every clean lap was in traffic, so this stint teaches nothing about the balance.":"."}`); } } } catch(e){}
+        A.warnings.push(`In traffic (within 1 s of a car ahead for a good part of the lap), so kept out of the clean balance, aero and handling learning and measured on their own as the balance in traffic (still counted for fuel, lap time and tyres): ${A.traffic.map(l=>`lap ${l.lap} (${Math.round(T[l.lap]*100)}% of it)`).join(", ")}${A.balSkip?". Every clean lap was in traffic, so this stint teaches nothing about the balance.":"."}`); } } } catch(e){}
   // TC / ABS changed in the car during the run: judge them only on the laps driven at the value you have NOW
   // (otherwise the laps before the change keep asking for "one more")
   const atCurrent = k => { if (!ch[k] || !n) return null; const cur=ch[k][n-1];
@@ -680,6 +680,18 @@ function analyze(run){
   for (const k of Object.keys(bins)) if (bins[k].length<150 && binsAll[k].length>bins[k].length) bins[k]=binsAll[k];
   A.us=us; A.usLim=lim; A.bins={};
   for (const [k,v] of Object.entries(bins)) A.bins[k] = {n:v.length, med:median(v)};
+  // laps in traffic, kept apart: the same measure (same steering ratio) on every cornering sample, against every cornering sample
+  // of the clean laps, so the difference is what following a car does to the balance (dirty air), not the setup
+  A.binsAllMed={}; for (const [k,v] of Object.entries(binsAll)) A.binsAllMed[k]={n:v.length, med:median(v)};
+  A.trafBins=null;
+  if (A.balSkip) A.trafBins=A.bins;   // every lap was in traffic: what was measured is the traffic balance
+  else if (A.traffic && A.traffic.length){ try {
+    const tb={}; for (const k of Object.keys(binsAll)) tb[k]=[];
+    for (const j of idxOf(A.traffic)){ const V=ch.Speed[j], ay=Math.abs(ch.LatAccel[j]); if (ay<6 || V<12) continue;
+      const r=ch.YawRate[j]*ysgn, st=ch.SteeringWheelAngle[j]; if (Math.abs(r)<0.03) continue;
+      tb[phaseOf(j)+bandOf(V*3.6)].push((st/K - wb*r/V)*Math.sign(r)*180/Math.PI); }
+    A.trafBins={}; for (const [k,v] of Object.entries(tb)) A.trafBins[k]={n:v.length, med:median(v)};
+  } catch(e){ A.trafBins=null; } }
   // mid-corner split: coasting (no brake, throttle < 5%) against light throttle (5–40%), near the limit (all cornering if too few)
   { const S2={}; for (const b of ["low","med","high"]) S2[b]={coast:[],maint:[],coastA:[],maintA:[]};
     for (const j of idx){ const u=us[j]; if (!Number.isFinite(u) || ch.Brake[j]>0.05 || ch.Throttle[j]>=0.4) continue; const t2=ch.Throttle[j]<0.05?"coast":"maint", s=S2[bandOf(ch.Speed[j]*3.6)]; s[t2+"A"].push(u); if (lim[j]) s[t2].push(u); }
@@ -3337,7 +3349,7 @@ function render(){
      <p class="muted" style="font-size:12px">${run.ch.Lat&&run.ch.Lon?"Map is your best lap. Dots are slide moments from all laps used.":"Live stints have no GPS, so this is your best lap laid out by distance (the track map comes with the full-data stint). Dots are slides."}</p></div>
     <div class="tablewrap">${balanceTable(A)}
      <p class="muted" style="font-size:12px">Entry = on the brakes, mid = coasting / part throttle (split below), exit = throttle above 40%. Steering ratio ${fmt(A.ratio)}:1 (estimated from gentle cornering).</p></div></div>
-  </section>` + safe(()=>midSplitHTML(run, A),"midsplit") + safe(()=>balanceWhyHTML(run, A),"balwhy") + cornerBalanceHTML(run, A) + limitHTML(run, A) + arbHTML(run, A) + rotationHTML(run, A) + areaCards("balance"),
+  </section>` + safe(()=>midSplitHTML(run, A),"midsplit") + safe(()=>trafficHTML(run, A),"traffic") + safe(()=>balanceWhyHTML(run, A),"balwhy") + cornerBalanceHTML(run, A) + limitHTML(run, A) + arbHTML(run, A) + rotationHTML(run, A) + areaCards("balance"),
     brakes: () => inCarHTML(run, A) + brakesHTML(run, A) + areaCards("brakes"),
     loss: () => gpHTML(run, A),
     gp: () => safe(()=>techHTML(run, A),"Technique scores") + gpHTML(run, A) + safe(()=>inputsHTML(run, A, S),"inputs") + safe(()=>refLapHTML(run, A),"reflap") + (()=>{ try { return teamCompareHTML(run, A); } catch(e){ console.error(e); return ""; } })(),
@@ -6082,6 +6094,50 @@ function learnLabel(p){ const n=learnNorm(p), parts=n.split("."), key=parts[part
   const pk=pretty(key); return (ax && !new RegExp(ax,"i").test(pk) ? ax+" " : "") + pk.toLowerCase(); }
 function learnPhase(A,p){ let s=0,n=0; for (const b of ["low","med","high"]){ const x=A.bins&&A.bins[p+b]; if (x && x.n>=30 && Number.isFinite(x.med)){ s+=x.med*x.n; n+=x.n; } } return n? +(s/n).toFixed(2) : null; }
 const learnTrackOf = run => { const wi=run.info.WeekendInfo||{}; return String(wi.TrackID||wi.TrackName||"?"); };
+// balance per phase / speed from a set of bins (bands with 30+ samples, weighted by samples)
+const BAL_KEYS={entry:["entrylow","entrymed","entryhigh"], mid:["midlow","midmed","midhigh"], exit:["exitlow","exitmed","exithigh"], slow:["midlow","midmed","exitlow","exitmed"], fast:["midhigh","exithigh"]};
+function balOfBins(B){ if (!B) return null; const o={}; let any=false;
+  for (const [k,ks] of Object.entries(BAL_KEYS)){ let s=0,n=0; for (const b of ks){ const x=B[b]; if (x && x.n>=30 && Number.isFinite(x.med)){ s+=x.med*x.n; n+=x.n; } } o[k]=n? +(s/n).toFixed(2) : null; if (n) any=true; }
+  return any?o:null; }
+// the balance in traffic, and how far it moved from the same stint's clean laps (+ = more understeer behind a car)
+function trafficBal(A){
+  if (!A || !A.trafBins) return null;
+  const t=balOfBins(A.trafBins); if (!t) return null;
+  const c=A.balSkip?null:balOfBins(A.binsAllMed);
+  const shift=c?Object.fromEntries(Object.keys(BAL_KEYS).map(k=>[k, t[k]!=null&&c[k]!=null? +(t[k]-c[k]).toFixed(2) : null])):null;
+  return {bal:t, clean:c, shift:shift&&Object.values(shift).some(v=>v!=null)?shift:null, laps:(A.traffic||[]).length}; }
+// what following a car does to this car, from every dry stint with both clean and traffic laps (weighted by traffic laps)
+function trafficShiftOf(car){
+  const L=Object.values(LEARN||{}).filter(r=>r.car===car && !r.wet && r.trafShift && r.date>=LEARN_CUTOFF);
+  if (!L.length) return null;
+  const o={n:L.length, laps:L.reduce((a,r)=>a+(r.traffic||1),0)};
+  for (const k of Object.keys(BAL_KEYS)){ let s=0,w=0; for (const r of L){ const v=r.trafShift[k]; if (Number.isFinite(v)){ const wt=r.traffic||1; s+=v*wt; w+=wt; } } o[k]=w? +(s/w).toFixed(2) : null; }
+  return o; }
+// Balance tab: the car behind other cars (this stint's traffic laps, and what every stint so far says), and a race setup that copes with it
+function trafficHTML(run, A){
+  const T=trafficBal(A), C=trafficShiftOf(run.carPath);
+  if (!T && !C) return "";
+  const sg=v=>v==null?"–":`${v>=0?"+":"−"}${Math.abs(v).toFixed(2)}°`, d=v=>v==null?"–":`<span style="color:${usColor(v)}">${fmt(v)}°</span>`;
+  const names={entry:"Entry (braking)", mid:"Mid-corner", exit:"Exit (power)", slow:"Slow corners", fast:"Fast corners"};
+  const table = T ? `<div class="tablewrap"><table style="font-size:13px"><tr><th></th><th>Clean air</th><th>In traffic</th><th>Change behind a car</th></tr>
+    ${Object.keys(names).map(k=>`<tr><td>${names[k]}</td><td>${T.clean?d(T.clean[k]):"–"}</td><td>${d(T.bal[k])}</td><td><b>${T.shift?sg(T.shift[k]):"–"}</b></td></tr>`).join("")}</table></div>
+    <p class="muted" style="font-size:12px">This stint: ${T.laps} lap${T.laps===1?"":"s"} in traffic (a quarter of the lap or more within 1 s of a car ahead)${T.clean?". Both columns use every cornering sample, so they compare like with like":", and no clean laps to compare them with"}. + is more understeer.</p>` : "";
+  // advice: from all your stints once there are two, otherwise this one
+  const S = C && C.n>=2 ? C : T && T.shift ? Object.assign({n:1, laps:T.laps}, T.shift) : C;
+  let advice="";
+  if (S){
+    const f=S.fast, sl=S.slow, from = S.n>=2 ? `across ${S.n} stints (${S.laps} laps in traffic)` : "from one stint so far, so a first read";
+    const tips=[];
+    if (f!=null && f>0.2) tips.push(`<b>Fast corners: ${sg(f)} more understeer behind a car.</b> The front wing sits in the wake of the car ahead and loses downforce first. For a race where you'll spend time following, set the fast-corner balance about ${(f/2).toFixed(1)}° looser than you'd pick alone: a click more front wing (or a little less rear), or a little more rake. Then it's still turning in traffic, and alone it's only a touch lively. Go no further than half: most of a race is still clean air.`);
+    else if (f!=null && f<-0.2) tips.push(`<b>Fast corners: ${sg(f)} (looser) behind a car.</b> The rear loses more than the front in the wake on this car. For a race with a lot of following, a touch more rear wing (or a little less rake) keeps it stable in traffic.`);
+    else if (f!=null) tips.push(`<b>Fast corners: ${sg(f)} behind a car.</b> This car copes well with following; no race change needed for dirty air.`);
+    if (sl!=null && sl>0.25) tips.push(`<b>Slow corners also push ${sg(sl)} more.</b> There's little downforce there, so it's more likely the fronts running hot without clean air to cool them. Watch front temperatures in traffic; a little less front pressure or brake bias a click rearward helps.`);
+    if (f!=null && Math.abs(f)>0.2) tips.push(`<b>Driving:</b> before a fast corner, drop back a little or take a slightly different line to get the front out of the wake. Attack in the slow corners and the braking zones, where the dirty air costs least.`);
+    advice = `<p style="margin:8px 0 4px"><b>What following does to this car</b> <small class="muted">${from}</small></p><ul style="margin:0 0 6px 18px;font-size:13px">${tips.map(t=>`<li>${t}</li>`).join("")}</ul>`;
+  }
+  return `<section><h2>In traffic <small>the balance behind another car, kept apart from the clean-air balance</small></h2>${table}${advice}
+    <p class="muted" style="font-size:12px">Laps in traffic don't change the clean-air balance, the aero learning or the setup suggestions; they're learned here on their own. Fuel, lap time and tyres still count them.</p></section>`;
+}
 function learnRecord(run, A, opts){
   const dry = opts && opts.dry;   // dry: build the summary (for a teammate's recording) but never store it as yours
   if (run.team) return;   // a teammate's lap is never learned as yours
@@ -6099,6 +6155,7 @@ function learnRecord(run, A, opts){
     trackName:((wi.TrackDisplayName||wi.TrackName||"")+(typeof wi.TrackConfigName==="string"&&wi.TrackConfigName?" "+wi.TrackConfigName:"")).trim(),
     date, session:run.sessionType, setupName:setupName(run).name, laps:(A.repAll||A.rep).length, balLaps:A.balSkip?0:A.rep.length, traffic:(A.traffic||[]).length, best:num(A.best.time), med:num(median(times)), sd:num(sd),
     bal:A.balSkip?null:{entry:learnPhase(A,"entry"), mid:learnPhase(A,"mid"), exit:learnPhase(A,"exit"), slow:num(A.lowSpeed&&A.lowSpeed.med), fast:num(A.highSpeed&&A.highSpeed.med)},
+    ...(()=>{ const T=trafficBal(A); return T?{trafBal:T.bal, ...(T.shift?{trafShift:T.shift}:{})}:{}; })(),   // the balance behind other cars, kept apart from the clean one
     ...(run.feel?{feel:run.feel, feelDrv:Object.fromEntries(["entry","mid","exit"].filter(k=>run.feel[k]==="us").map(k=>{ const X=feelCheck(run,A,k); return [k, X?+X.share.toFixed(2):0]; }))}:{}),   // how you said it felt, and how much of the understeer was driving
     slides:num(A.events.length/A.rep.length), trackT:parseFloat(wi.TrackSurfaceTemp)||null, airT:parseFloat(wi.TrackAirTemp)||null,
     fuel:num(A.fuelPerLap), outFuel:num(A.outLapInfo && A.outLapInfo.fuel), setup, live:!!run.live, env:ownEnv(run, A), envV:2, tOff:num(A.tOff), aero:A.balSkip?null:aeroPoint(run, A),
