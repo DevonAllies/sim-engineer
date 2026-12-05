@@ -38,7 +38,7 @@ body.edit #panel{display:block}
 // point, set once per car, because the eye position in each car isn't published. Saved per car in screen coordinates.
 const $=id=>document.getElementById(id), cv=$("cv"), c=cv.getContext("2d");
 let edit=false, VIEW=null, CAL=null, car="", onTrack=false, drag=null, hover=null, capturing=false;
-if (window.se){ window.se.onEditMode(on=>{ edit=on; document.body.classList.toggle("edit",on); setCapture(false); draw(); }); }
+if (window.se){ window.se.onEditMode(on=>{ edit=on; try { log(`edit mode ${on} window ${window.screenX},${window.screenY} ${innerWidth}x${innerHeight}`); } catch(e){} document.body.classList.toggle("edit",on); setCapture(false); draw(); }); }
 const scr=()=>({x:window.screenX, y:window.screenY});
 const toLocal=p=>{ const o=scr(); return {x:p.x-o.x, y:p.y-o.y}; }, toScreen=p=>{ const o=scr(); return {x:p.x+o.x, y:p.y+o.y}; };
 // vanishing point in screen coordinates: your own H handle, else iRacing's DrivingVanishY on the main screen (fraction from the top)
@@ -55,14 +55,19 @@ function handle(side){
   return {x:V.x+(side==="L"?-1:1)*d.width*0.22, y:V.y+(d.y+d.height-V.y)*0.55, def:true}; }
 function status(){ try { localStorage.setItem("tyrelines-status", JSON.stringify({car, L:!!(CAL&&CAL.L), R:!!(CAL&&CAL.R), H:!!(CAL&&CAL.H), t:Date.now()})); } catch(e){} }
 function save(){ status(); if (car && window.se && window.se.learnKvPut) window.se.learnKvPut("tyrelines", car, CAL).catch(()=>{}); }
-function load(){ CAL=null; status(); if (car && window.se && window.se.learnKvGet) window.se.learnKvGet("tyrelines", car).then(v=>{ CAL=v&&typeof v==="object"?v:null; status(); draw(); steps(); }).catch(()=>{}); }
+function load(){ CAL=null; status(); if (car && window.se && window.se.learnKvGet) window.se.learnKvGet("tyrelines", car).then(v=>{ CAL=v&&typeof v==="object"?v:null; log(`loaded ${car}: ${JSON.stringify(CAL)}`); status(); draw(); steps(); }).catch(()=>{}); }
 // nudges from the app's Overlays page (Tyre lines → Set the lines): move a line or the horizon a few pixels, for the car you're in
-addEventListener("storage", e=>{
-  if (e.key!=="tyrelines-cmd" || !e.newValue || !car) return;
-  let m=null; try { m=JSON.parse(e.newValue); } catch(x){} if (!m || !["L","R","H"].includes(m.k)) return;
+const log = line => { try { if (window.se && window.se.tyresLog) window.se.tyresLog(line); } catch(e){} };
+let lastNudge=null;
+function nudge(m, via){
+  log(`nudge via ${via}: ${JSON.stringify(m)} car=${car||"-"}`);
+  if (!m || !["L","R","H"].includes(m.k) || m.t===lastNudge) return; lastNudge=m.t;
+  if (!car){ log("nudge ignored: no car yet"); return; }
   const p = m.k==="H" ? vanish() : handle(m.k);
   CAL=CAL||{}; CAL[m.k]={x:Math.round(p.x+(+m.dx||0)), y:Math.round(p.y+(+m.dy||0))};
-  save(); draw(); steps(); });
+  save(); draw(); steps(); log("now "+JSON.stringify(CAL)); }
+if (window.se && window.se.onTyresNudge) window.se.onTyresNudge(m=>nudge(m,"app"));
+addEventListener("storage", e=>{ if (e.key!=="tyrelines-cmd" || !e.newValue) return; let m=null; try { m=JSON.parse(e.newValue); } catch(x){} nudge(m,"storage"); });
 // ---- drawing ----
 function draw(){
   const W=cv.width=innerWidth*devicePixelRatio, H=cv.height=innerHeight*devicePixelRatio; c.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0); c.clearRect(0,0,innerWidth,innerHeight);
@@ -110,6 +115,7 @@ addEventListener("mousemove", e=>{
   if (drag){ const s=toScreen({x:e.clientX, y:e.clientY}); CAL=CAL||{}; CAL[drag.k]={x:Math.round(s.x), y:Math.round(s.y)}; draw(); steps(); return; }
   const h=hit(e.clientX,e.clientY); if (h!==hover){ hover=h; draw(); }
   setCapture(!!h || overPanel(e)); });
+addEventListener("pointerdown", e=>log(`pointerdown ${Math.round(e.clientX)},${Math.round(e.clientY)} edit=${edit} on=${e.target&&e.target.id||e.target&&e.target.tagName} hit=${hit(e.clientX,e.clientY)}`), true);
 addEventListener("mousedown", e=>{ if (!edit || overPanel(e)) return; const h=hit(e.clientX,e.clientY); if (h){ drag={k:h}; e.preventDefault();
   const s=toScreen({x:e.clientX, y:e.clientY}); CAL=CAL||{}; CAL[h]={x:Math.round(s.x), y:Math.round(s.y)}; draw(); steps(); } });
 document.body.style.cursor="default"; addEventListener("mousemove", e=>{ if (edit) document.body.style.cursor = drag||hit(e.clientX,e.clientY) ? "grab" : "default"; });

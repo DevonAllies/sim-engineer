@@ -241,6 +241,10 @@ ipcMain.handle('iracing:view', () => {
   return { vanishY: num(ai, 'DrivingVanishY'), heightAdj: num(ai, 'driverHeightAdj'), camFov: num(ai, 'drivingCamFOV'), viewDist: num(mi, 'ViewingDist'), screenW: num(mi, 'ScreenWidth'), display: d.bounds };
 });
 ipcMain.handle('overlay:mouse', () => {});   // no longer used (0.16.11 passed the mouse through and took it over the handles; that didn't work over iRacing)
+// Tyre lines: the app's arrow buttons go to the overlay through here (the browser's storage event didn't reach it), and the overlay
+// notes what it receives in logs\tyres.txt, so a problem can be seen rather than guessed at
+ipcMain.handle('tyres:nudge', (_e, m) => { const w = wins.tyres; if (!w || w.isDestroyed()) return false; w.webContents.send('tyres-nudge', m); return true; });
+ipcMain.handle('tyres:log', (_e, line) => { try { const d = path.join(DATA_DIR(), 'logs'); fs.mkdirSync(d, { recursive: true }); fs.appendFileSync(path.join(d, 'tyres.txt'), new Date().toISOString() + ' ' + String(line).slice(0, 500) + '\r\n'); } catch (e) {} });
 ipcMain.handle('overlay:edit', (_e, on) => { setEditMode(!!on); return editMode; });
 ipcMain.handle('settings:get', (_e, k) => cfg.settings[k]);
 ipcMain.handle('settings:set', (_e, k, v) => { cfg.settings[k] = v; saveCfg(); return v; });

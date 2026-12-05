@@ -9722,7 +9722,10 @@ async function renderOverlays(){
   document.querySelectorAll("[data-rs]").forEach(b=>b.onclick=()=>window.se.overlayReset(b.dataset.rs).then(renderOverlays));
   // Tyre lines: the buttons send a nudge to the overlay (same-origin storage event); it moves the line for the car you're in and saves it
   document.querySelectorAll("[data-tl]").forEach(b=>b.onclick=()=>{ const [k,dx,dy]=b.dataset.tl.split(","), big=$("#tlbig")&&$("#tlbig").checked?5:1;
-    localStorage.setItem("tyrelines-cmd", JSON.stringify({k, dx:+dx*big, dy:+dy*big, t:Date.now()+Math.random()})); });
+    const m={k, dx:+dx*big, dy:+dy*big, t:Date.now()+Math.random()};
+    if (window.se && window.se.tyresNudge) window.se.tyresNudge(m).then(ok=>{ if (!ok){ const el=$("#tlstat"); if (el) el.textContent="· the Tyre lines overlay isn't running: switch it on first"; } }).catch(()=>{});
+    localStorage.setItem("tyrelines-cmd", JSON.stringify(m));
+    setTimeout(tyreLinesStatus, 400); });
   tyreLinesStatus();
 }
 // the Tyre lines controls (under its row): move each line and the horizon from here, where the mouse always works
