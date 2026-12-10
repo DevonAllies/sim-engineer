@@ -3505,6 +3505,32 @@ function setupOrderHTML(run, A){
   return `<section><h2>Setup, in order <small>the aero platform first, then the mechanical balance, then the rest: one thing at a time</small></h2>
     <div class="tablewrap"><table style="font-size:13px">${items.map((it,i)=>`<tr><td style="width:24px"><b>${i+1}</b></td><td style="white-space:nowrap"><b>${it.n}</b></td><td><span class="${it.ok===true?"ok":it.ok===false?"warn":"muted"}">${it.ok===true?"✓ ":""}</span>${it.t}</td><td><button class="ghost" data-go="${it.go}" style="padding:2px 10px">Open</button></td></tr>`).join("")}</table></div>
     <p class="muted" style="font-size:12px;margin:6px 0 0">Work down the list: change the first thing that isn't ticked, drive 5 clean laps, then look again. The platform changes the balance, so the bars come after it.</p></section>`; }
+// Home: where the car is, area by area: what's good now (with the measured numbers) and what needs changing, what to change and why
+function statusHTML(run, A){
+  const S=settingsFor(run), first=t=>{ const s=String(t||"").replace(/<[^>]+>/g,"").replace(/\s+/g," ").trim(); const m=s.match(/^(.+?[.!?])(\s+.+?[.!?])?(\s|$)/); return m?(m[1]+(m[2]&&m[1].length<90?m[2]:"")):s; };
+  const deg=v=>Number.isFinite(v)?`${v>=0?"+":"−"}${Math.abs(v).toFixed(1)}°`:"–";
+  const good={
+    tyres:()=>{ let T=null; try { T=A.tw||tyreWindow(run,A,S); } catch(e){}
+      return T&&Number.isFinite(T.front)&&Number.isFinite(T.rear) ? `Temperatures in the window: fronts ${Math.round(T.front)}°C, rears ${Math.round(T.rear)}°C (window ${T.lo}–${T.hi}°C), so the tyres are working as they should.` : "No tyre problem found in this stint."; },
+    aero:()=>A.rh&&S.frontRH ? `Ride heights at speed on target: front ${fmt(A.rh.front)} mm (target ${S.frontRH}), rear ${fmt(A.rh.rear)} mm (target ${S.rearRH}), so the floor is making its downforce.` : "No ride-height or downforce problem found.",
+    balance:()=>`In your window: slow corners ${balWord(A.lowSpeed.med).toLowerCase()} (${deg(A.lowSpeed.med)}), fast corners ${balWord(A.highSpeed.med).toLowerCase()} (${deg(A.highSpeed.med)}); ${fmt(A.osEntry+A.osMid+A.osExit,1)} slides a lap.`,
+    brakes:()=>{ const b=SET.bias(run); return `Braking is clean${A.lockF!==undefined?`: fronts lock ${Math.round(A.lockF*100)}% and rears ${Math.round(A.lockR*100)}% of hard braking`:""}${b?`, bias ${b.raw}`:""}.`; },
+    dampers:()=>`Platform and kerbs are fine: nothing in the bumps, kerbs or bottoming that needs a damper or spring change.`,
+    fuel:()=>Number.isFinite(A.fuelPerLap) ? `Fuel use ${fmt(A.fuelPerLap,2)} L a lap, nothing to change.` : "Nothing to change."};
+  const names={tyres:"Tyres", aero:"Aero & ride height", balance:"Balance", brakes:"Brakes", dampers:"Dampers & track", fuel:"Fuel"};
+  const ok=[], fix=[];
+  for (const k of Object.keys(names)){
+    const all=areaSug(run,k), big=all.filter(s=>s.pr>=2), minor=all.filter(s=>s.pr<2);
+    if (big.length) for (const s of big.slice(0,2)){ const o=s.opts&&s.opts[0];
+      fix.push(`<li><b>${names[k]}: ${esc(s.title)}</b>${o?`<br><span class="muted">Change:</span> ${esc(o.label)}`:""}<br><span class="muted">Why:</span> ${esc(first(s.why))} <button class="ghost" data-goto="${k==="fuel"?"changes":k}" style="padding:0 8px;font-size:12px">more</button></li>`); }
+    else { let t=""; try { t=good[k](); } catch(e){ t="Nothing to change."; }
+      ok.push(`<li><b>${names[k]}</b>: ${esc(t)}${minor.length?` <span class="muted">(small one to try later: ${esc(lc(minor[0].title))})</span>`:""}</li>`); }
+  }
+  return `<section><h2>Where the car is <small>from this stint's data</small></h2><div class="two" data-keep>
+    <div><h3 style="color:var(--good);margin:0 0 4px">Good now · keep it</h3><ul style="margin:0 0 0 18px;font-size:13px;line-height:1.45">${ok.join("")||"<li>Nothing is in its window yet.</li>"}</ul></div>
+    <div><h3 style="color:var(--warn);margin:0 0 4px">Needs changing · and why</h3><ul style="margin:0 0 0 18px;font-size:13px;line-height:1.45">${fix.join("")||"<li>Nothing major: the car is in its windows. Fine-tune from the small ones on the left.</li>"}</ul></div>
+  </div></section>`;
+}
 function homeHTML(run, A){
   const plan=[...buildPlan(run).values()].filter(p=>!/fuellevel/i.test(p.e.key));
   const issues=run.sug.filter(s=>s.pr>=2 && s.area!=="Fuel").slice(0,2).map(s=>s.title.replace(/\s*\([^)]*\)\s*$/,""));
@@ -3528,6 +3554,7 @@ function homeHTML(run, A){
       return bits.length ? `<p class="summary" style="font-size:14px">Driving: ${bits.join("; ")}. <button class="ghost" data-goto="balance" style="padding:2px 10px">Corner by corner</button></p>` : ""; })()}
     <div class="row" style="margin-top:8px"><button data-goto="changes">See the changes</button></div>
   </section>
+  ${(()=>{ try { return statusHTML(run, A); } catch(e){ console.error(e); return ""; } })()}
   <section><div class="areas">${tile("tyres","Tyres")}${tile("aero","Aero & ride height")}${tile("balance","Balance")}${tile("brakes","Brakes")}${tile("dampers","Dampers")}${tile("fuel","Fuel")}</div></section>
   <section><div class="grid">
     <div class="stat"><div class="k">Best lap</div><div class="v">${fmtTime(A.best.time)}</div><div class="s">lap ${A.best.lap} · ${A.rep.length} laps within 3%</div></div>
