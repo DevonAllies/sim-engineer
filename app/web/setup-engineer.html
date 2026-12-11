@@ -281,7 +281,13 @@ const PROFILES = {
     dir: [ {test:(p,k)=>isDamp(p), dir:-1} ],                    // manual: LOWER click value = MORE damping
     limits: [ {test:(p,k)=>k==="camber", min:-4.0, max:0}, {test:(p,k)=>k==="startingpressure", min:159, max:400} ] },
   dallarap217: { name:"Dallara P217 LMP2", manual:"Dallara P217 LMP2 user manual", proto:true,
-    wb:3.010, track:1.60, frontRH:5, rearRH:50, rhTol:2.5, wingTarget:17, wingBal:{f:1, r:2},
+    // no fixed ride-height target: the manual says to read the heights at speed from telemetry; the target comes from the
+    // ride-height simulation (lowest heights that keep the skids off the track) and iRacing's aero map (aeroTrim)
+    wb:3.010, track:1.60, frontRH:null, rearRH:null, rhTol:2.5, wingTarget:17, wingBal:{f:1, r:2}, aeroTrim:true,
+    // Aero Calculator readings from your recordings (iRacing's map, the same for everyone on this build)
+    trimSeed:[ {F:13,R:28,W:12,g:"Off",dp:0,DF:-129.5,DR:-30.4,BAL:-0.57,LD:4.8}, {F:5,R:50,W:12,g:"Off",dp:0,DF:-125.5,DR:-31,BAL:5.85,LD:4.895},
+      {F:22,R:46,W:12,g:"Off",dp:0,DF:-147.8,DR:-29.7,BAL:1.52,LD:4.504}, {F:13,R:28,W:15,g:"On",dp:2,DF:4,DR:0.1,BAL:0.93,LD:4.675},
+      {F:5,R:5,W:13,g:"Off",dp:0,DF:-67.8,DR:-17.5,BAL:0.64,LD:4.797} ],
     springsKeepRH:false, minPress:152, minSplitter:0, minFrontStatic:25.0, noTrim:true,
     rhHow:"On this car the front ride height is set with the torsion bar turns and the rear with the spring perch offset; the heave (front) and third (rear) springs change how low it sits at speed without moving the static height.",
     enums: [ {test:(p,k)=>k==="arbbladeposition", values:["P1","P2","P3","P4","P5"]},
@@ -559,6 +565,9 @@ function settingsFor(run){
   const base = PROFILES[run.carPath] || PROFILES._default;
   const S = Object.assign({}, base, userSettings, (PREFS.get("car",{})[run.carPath])||{}, (PREFS.get("carTrack",{})[ctKey(run)])||{}, run.overrides||{});
   const R = trackRule(run); if (R){ S.minRH=R.minRH; S.minSplitter=Math.max(+S.minSplitter||0, R.minRH); S.trackNote=R.note; }
+  // trim-calculator cars (P217): ride height at speed has no general target (the simulation sets it); only one you typed for this car counts
+  if (base.aeroTrim){ const own=Object.assign({}, (PREFS.get("car",{})[run.carPath])||{}, (PREFS.get("carTrack",{})[ctKey(run)])||{}, run.overrides||{});
+    S.frontRH = +own.frontRH>0 ? +own.frontRH : null; S.rearRH = +own.rearRH>0 ? +own.rearRH : null; }
   return S;
 }
 
@@ -1270,6 +1279,25 @@ function suggest(run, A){
   const M = RACE_MODES[RACE.type];
   const US_LOOSE = M.loose + BAL_SHIFT, OS = M.osLim;   // moved by your style and feel
 
+  // Trim-calculator cars (Dallara P217): no fixed ride-height target. The ride height at speed comes from the simulation on this
+  // stint (lowest heights that keep the skids off the track, at today's aero balance), and the Aero Calculator should hold what
+  // the car really runs (the manual: read the heights from telemetry), or the garage's downforce / balance numbers are fiction.
+  if (P.aeroTrim && A.rh){ try { const X=rhSim(run,A);
+    if (X){ const cap=v=>Math.max(-3,Math.min(3,Math.round(v*2)/2)), dF=cap(X.best.F-X.now.F), dR=cap(X.best.R-X.now.R), sg=v=>(v>0?"+":v<0?"−":"±")+Math.abs(v);
+      if (Math.abs(dF)>=1 || Math.abs(dR)>=1){
+        const ground=X.now.gF>RH_GROUND_MAX||X.now.gR>RH_GROUND_MAX, M=X.M;
+        add(X.now.gF>0.02||X.now.gR>0.02?3:2, "Aero platform", `Ride height at speed: ${fmt(X.now.F,1)} / ${fmt(X.now.R,1)} mm now, about ${X.best.F} / ${X.best.R} mm is best here`,
+          [O(`Front ride height ${sg(Math.abs(dF)>=0.5?dF:0)} mm, rear ${sg(Math.abs(dR)>=0.5?dR:0)} mm`, Math.abs(dF)>=0.5?front(SET.rh,dF):[], Math.abs(dR)>=0.5?rear(SET.rh,dR):[])],
+          `${ground?`The skids are on the track ${(X.now.gF*100).toFixed(1)}% (front) / ${(X.now.gR*100).toFixed(1)}% (rear) of the time at speed: that's the floor bottoming, which kills downforce and unsettles the car.`:`The car has room to run lower: the skids stay well clear of the track.`} Simulated from this stint's ride heights above 150 km/h (bumps, roll and pitch included), the lowest heights that keep them off the track ${100-RH_GROUND_MAX*100}% of the time are about ${X.best.F} mm front / ${X.best.R} mm rear at speed${M.at?`, keeping today's aero balance (iRacing's aero map: ${fmt(X.best.map.DF-X.now.map.DF,1)} downforce trim points)`:""}. Lower makes more downforce on this car, so that's the target. Changed 3 mm at most per run. ${P.rhHow||""}`,
+          `${X.n} samples above 150 km/h; skids on the track now ${(X.now.gF*100).toFixed(1)}% / ${(X.now.gR*100).toFixed(1)}%, at the target ${(X.best.gF*100).toFixed(1)}% / ${(X.best.gR*100).toFixed(1)}%. Aero map: ${M.n} calculator points${M.at?"":" (not enough to fit, so downforce isn't estimated)"}.`, "medium"); }
+      const cF=findSet(run,(p,k)=>k==="frontrhatspeed"), cR=findSet(run,(p,k)=>k==="rearrhatspeed");
+      if (cF && cR && (Math.abs(parseFloat(cF.raw)-X.now.F)>1.5 || Math.abs(parseFloat(cR.raw)-X.now.R)>1.5)){
+        const tF=(Math.round(X.now.F*2)/2).toFixed(1), tR=(Math.round(X.now.R*2)/2).toFixed(1);
+        add(2, "Aero trim", `Aero Calculator says ${cF.raw.trim()} / ${cR.raw.trim()} at speed, the car ran ${tF} / ${tR} mm`,
+          [O(`Aero Calculator: Front RH at Speed ${tF} mm, Rear RH at Speed ${tR} mm`, CS(cF, `${tF} mm`), CS(cR, `${tR} mm`))],
+          `The calculator doesn't change the car; it works out the downforce, drag and balance trim for the heights you type in. The manual says to use the ride heights from telemetry. With ${cF.raw.trim()} / ${cR.raw.trim()} in there, the garage numbers describe a car you aren't driving.`,
+          `Mean ride height on straights above 200 km/h: front ${fmt(X.now.F,1)} mm, rear ${fmt(X.now.R,1)} mm.`, "high"); }
+    } } catch(e){ console.error(e); } }
   // Aero platform. The manual says the 40/55 mm targets are telemetry ride heights (mean of LF/RF and LR/RR).
   if (A.rh && S.frontRH && A.rh.nFast>30){
     const AW=P.aeroWin&&P.aeroWin.df, outW=(v,w)=>v<w[0]?v-w[0]:v>w[1]?v-w[1]:0, df=AW?outW(A.rh.front,AW.f):A.rh.front-S.frontRH, dr=AW?outW(A.rh.rear,AW.r):A.rh.rear-S.rearRH, tol=AW?0.5:S.rhTol, tgtF=AW?`window ${AW.f[0]}–${AW.f[1]}`:`target ${S.frontRH} ±${tol}`, tgtR=AW?`window ${AW.r[0]}–${AW.r[1]}`:`target ${S.rearRH} ±${tol}`;
@@ -3335,7 +3363,7 @@ function render(){
     tyres: () => `<section><h2>Tyres <small>temperatures, pressures, camber and wear</small></h2><div class="two"><div>${tiresHTML(A,S,run)}</div><div>${wearHTML(A)}
         <div class="grid" style="margin-top:10px"><div class="stat"><div class="k">Rear wheelspin</div><div class="v">${fmt((A.spin||0)*100,0)}%</div><div class="s">of throttle &gt;60% samples</div></div>
         <div class="stat"><div class="k">Inside rear spin</div><div class="v">${fmt((A.inSpin||0)*100,0)}%</div><div class="s">while cornering on power</div></div></div></div></div></section>` + tyreModelHTML(run, A, S) + racePressureHTML(run, A, S) + safe(()=>modelRangeHTML(run, "Tyre models"),"range") + safe(()=>tyreThermalHTML(run, A, S),"thermal") + safe(()=>gripTempHTML(run, A, S),"griptemp") + safe(()=>tyreHeatHTML(run, A, S),"heat") + areaCards("tyres"),
-    aero: () => safe(()=>pointsHTML(run, A),"points") + safe(()=>platStatusHTML(run, A, S),"Aero platform at a glance") + safe(()=>aeroHTML(run, A, S),"aero") + safe(()=>rakeChartsHTML(run, A, S),"rakeCharts") + safe(()=>fastCornersHTML(run, A, S),"fastCorners") + safe(()=>downforceHTML(run, A),"downforce") + safe(()=>bumpHTML(run, A),"bump") + safe(()=>bottomHTML(run, A),"bottom") + safe(()=>platSimHTML(run, A, S),"platSim") + safe(()=>rhcHTML(run, A, S),"rhc") + safe(()=>aeroCmpHTML(run, A, S),"aeroCmp") + safe(()=>optimalRakeHTML(run, A, S),"optimalRake") + safe(()=>rakePhasesHTML(run, A, S),"rakePhases") + safe(()=>aeroOptionsHTML(run, A, S),"aeroOptions") + safe(()=>aeroMapHTML(run, A),"aeroMap") + safe(()=>areaCards("aero"),"cards"),
+    aero: () => safe(()=>rhSimHTML(run, A),"rhSim") + safe(()=>pointsHTML(run, A),"points") + safe(()=>platStatusHTML(run, A, S),"Aero platform at a glance") + safe(()=>aeroHTML(run, A, S),"aero") + safe(()=>rakeChartsHTML(run, A, S),"rakeCharts") + safe(()=>fastCornersHTML(run, A, S),"fastCorners") + safe(()=>downforceHTML(run, A),"downforce") + safe(()=>bumpHTML(run, A),"bump") + safe(()=>bottomHTML(run, A),"bottom") + safe(()=>platSimHTML(run, A, S),"platSim") + safe(()=>rhcHTML(run, A, S),"rhc") + safe(()=>aeroCmpHTML(run, A, S),"aeroCmp") + safe(()=>optimalRakeHTML(run, A, S),"optimalRake") + safe(()=>rakePhasesHTML(run, A, S),"rakePhases") + safe(()=>aeroOptionsHTML(run, A, S),"aeroOptions") + safe(()=>aeroMapHTML(run, A),"aeroMap") + safe(()=>areaCards("aero"),"cards"),
     balance: () => safeBalanceFeel(run, A) + `<section><h2>Balance <small>understeer angle in degrees (front wheel): higher = more understeer</small></h2>
    ${balanceReady(run,A)?"":`<div class="sugg p2" style="margin:0 0 10px"><h3>First read only</h3><p style="margin:4px 0 0">${balanceWait(run,A)}</p></div>`}
    <div class="grid" style="margin-bottom:10px">
@@ -3575,6 +3603,90 @@ function homeHTML(run, A){
 // (front / rear ride height at speed, wing → front downforce %). Every time you change those calculator values in the garage,
 // iRacing sends the new point, so the app records each one and fits the map from them (per car, this season).
 const AEROMAP={};
+// ---------- trim-type aero calculator (Dallara P217): Downforce / Drag / Balance trim and L/D for the RH at Speed you type in ----------
+// Every setup the car runs, and every change you make in the garage while the app is open, is one point of iRacing's aero map.
+// Saved per car (kv "aerotrim"); the profile's trimSeed holds the points read from your recordings before this was saved.
+const AEROTRIM={};
+function aeroTrimPoint(flatOrInfo){
+  const flat = Array.isArray(flatOrInfo) ? flatOrInfo : flatten((flatOrInfo&&flatOrInfo.CarSetup)||{}, "CarSetup");
+  const g=k=>{ const e=flat.find(e=>e.key.toLowerCase()===k); return e?e.raw.trim():null; }, n=k=>parseFloat(g(k));
+  const p={F:n("frontrhatspeed"), R:n("rearrhatspeed"), W:n("rearwingangle"), g:g("winggurney")||"", dg:g("deckgurney")||"", dp:n("frontdiveplanes")||0, pkg:g("aeropackage")||"",
+    DF:n("downforcetrim"), DR:n("dragtrim"), BAL:n("balancetrim"), LD:n("efficiency_ld")};
+  return [p.F,p.R,p.DF,p.BAL].every(Number.isFinite) ? p : null; }
+const trimCfg = p => [p.W, p.g, p.dg, p.dp, p.pkg].join("|");
+function aeroTrimLoad(car){
+  if (AEROTRIM[car]) return AEROTRIM[car];
+  const m=AEROTRIM[car]={pts:[], loaded:false};
+  for (const s of ((PROFILES[car]||{}).trimSeed||[])) aeroTrimAdd(car, Object.assign({dg:"Off", pkg:"FiA"}, s), true);
+  if (window.se && window.se.learnKvGet) window.se.learnKvGet("aerotrim", car).then(v=>{ if (v && Array.isArray(v.pts)) for (const p of v.pts) aeroTrimAdd(car, p, true); m.loaded=true; if (m.dirty) aeroTrimSave(car); }).catch(()=>{ m.loaded=true; });
+  else m.loaded=true;
+  return m; }
+function aeroTrimSave(car){ const m=AEROTRIM[car]; if (window.se && window.se.learnKvPut) window.se.learnKvPut("aerotrim", car, {pts:m.pts, date:Date.now()}); }
+function aeroTrimAdd(car, p, quiet){
+  if (!car || !p) return false; const m=aeroTrimLoad(car), k=trimCfg(p)+"|"+p.F+"|"+p.R;
+  const i=m.pts.findIndex(q=>trimCfg(q)+"|"+q.F+"|"+q.R===k); if (i>=0){ if (m.pts[i].DF===p.DF && m.pts[i].BAL===p.BAL) return false; m.pts[i]=p; } else m.pts.push(p);
+  if (!quiet){ if (!m.loaded) m.dirty=true; else aeroTrimSave(car); }
+  return true; }
+// fit DF, drag and balance trim against front / rear RH at speed, for the wing / gurney / dive-plane setting you run:
+// a plane (3+ points not in a line), quadratic with 6+. Null when the points can't support a fit.
+function aeroTrimFit(car, cfg){
+  const P=aeroTrimLoad(car).pts.filter(p=>trimCfg(p)===cfg), n=P.length; if (n<3) return {n, fit:null};
+  const quad=n>=6, X=P.map(p=>quad?[1,p.F,p.R,p.F*p.F,p.R*p.R,p.F*p.R]:[1,p.F,p.R]);
+  const f=k=>{ const ys=P.map(p=>p[k]); if (!ys.every(Number.isFinite)) return null; const c=fitLS(X.map(r=>r.slice(1)), ys); return c&&c.every(Number.isFinite)?c:null; };
+  const fit={DF:f("DF"), DR:f("DR"), BAL:f("BAL")}; if (!fit.DF || !fit.BAL) return {n, fit:null};
+  const ev=(c,F,R)=>c?(quad?c[0]+c[1]*F+c[2]*R+c[3]*F*F+c[4]*R*R+c[5]*F*R:c[0]+c[1]*F+c[2]*R):NaN;
+  return {n, quad, pts:P, rangeF:[Math.min(...P.map(p=>p.F)),Math.max(...P.map(p=>p.F))], rangeR:[Math.min(...P.map(p=>p.R)),Math.max(...P.map(p=>p.R))],
+    at:(F,R)=>({DF:ev(fit.DF,F,R), DR:ev(fit.DR,F,R), BAL:ev(fit.BAL,F,R)})}; }
+// ---------- ride height at speed, simulated from this stint's data ----------
+// The telemetry ride height of the P217 is measured to the skid blocks: 0 or below = the floor on the ground. Every sample above
+// 150 km/h gives how far the lowest corner of each axle sits below that axle's average at speed (bumps, roll, pitch, kerbs).
+// Moving the static heights moves that whole cloud up or down (same springs, so the same movement), which gives the share of
+// time on the ground at any ride height. Lowest wins downforce (iRacing's aero map: lower = more), so the answer is the lowest
+// heights that stay off the ground, at the balance the car has now; with the aero map it also says what that's worth.
+const RH_GROUND_MAX = 0.005;   // at most 0.5% of the time at speed with a corner's skid on the ground
+function rhSim(run, A){
+  if (!A || !A.rh || !Number.isFinite(A.rh.front) || !Number.isFinite(A.rh.rear)) return null;
+  const ch=run.ch, need=["LFrideHeight","RFrideHeight","LRrideHeight","RRrideHeight"]; if (!need.every(k=>ch[k])) return null;
+  const oF=[], oR=[], mF=A.rh.front, mR=A.rh.rear;
+  for (const j of (A.idx||[])){ if (ch.Speed[j]*3.6<150) continue;
+    oF.push(Math.min(ch.LFrideHeight[j],ch.RFrideHeight[j])*1000-mF); oR.push(Math.min(ch.LRrideHeight[j],ch.RRrideHeight[j])*1000-mR); }
+  if (oF.length<500) return null;
+  oF.sort((a,b)=>a-b); oR.sort((a,b)=>a-b);
+  const share=(o,h)=>{ let lo=0, hi=o.length; while (lo<hi){ const m=(lo+hi)>>1; if (h+o[m]<=0) lo=m+1; else hi=m; } return lo/o.length; };   // time with h + offset ≤ 0
+  const minH=o=>-o[Math.min(o.length-1, Math.floor(o.length*RH_GROUND_MAX))];   // lowest average height with ≤ 0.5% on the ground
+  const needF=minH(oF), needR=minH(oR);
+  const W=aeroTrimPoint(run.setupFlat), cfg=W?trimCfg(W):null, M=cfg?aeroTrimFit(run.carPath, cfg):{n:0};
+  const now={F:mF, R:mR, gF:share(oF,mF), gR:share(oR,mR)};
+  // without the aero map: keep the rake (the balance depends on it, and nothing here says by how much) and move both ends together
+  // by the smallest step that keeps both axles off the ground
+  const shift=Math.max(needF-mF, needR-mR);
+  let best={F:mF+shift, R:mR+shift, how:`lowest heights off the ground at today's rake (${(mR-mF).toFixed(1)} mm)`};
+  if (M.at){ // keep the aero balance the car has now: on the line of equal balance trim, the lowest point that's off the ground on both axles
+    const b0=M.at(mF,mR).BAL; let pick=null;
+    for (let F=Math.max(needF,0); F<=needF+25; F+=0.25){ // R that keeps the balance at this F (balance is close to linear in R over a few mm)
+      let R=mR; for (let it=0; it<30; it++){ const e=M.at(F,R).BAL-b0, d=(M.at(F,R+0.5).BAL-M.at(F,R-0.5).BAL); if (!Number.isFinite(d)||Math.abs(d)<1e-6) break; R-=e/d; if (Math.abs(e)<0.005) break; }
+      if (!Number.isFinite(R) || R<needR) continue; const v=M.at(F,R); if (!pick || v.DF>pick.DF) pick={F, R, DF:v.DF}; }
+    if (pick) best={F:pick.F, R:pick.R, how:"most downforce off the ground at today's aero balance"}; }
+  best.F=Math.ceil(best.F*2-1e-6)/2; best.R=Math.ceil(best.R*2-1e-6)/2; best.gF=share(oF,best.F); best.gR=share(oR,best.R);   // rounded up: never below the safe height
+  const out={now, best, needF, needR, n:oF.length, M, cfg, calc:W};
+  if (M.at){ out.now.map=M.at(mF,mR); out.best.map=M.at(best.F,best.R);
+    out.extrap = best.F<M.rangeF[0]-2||best.F>M.rangeF[1]+2||best.R<M.rangeR[0]-2||best.R>M.rangeR[1]+2 || mF<M.rangeF[0]-2 || mR<M.rangeR[0]-2; }
+  return out; }
+function rhSimHTML(run, A){
+  const P=profileOf(run); if (!P.aeroTrim) return "";
+  const X=rhSim(run,A); if (!X) return `<section><h2>Ride height at speed <small>simulation</small></h2><p class="muted">Needs ride-height telemetry above 150 km/h (a full recording or live stint with laps on track).</p></section>`;
+  const pc=v=>v<0.0005?"0%":v<0.01?(v*100).toFixed(1)+"%":Math.round(v*100)+"%", f1=v=>Number.isFinite(v)?v.toFixed(1):"–", sg=v=>!Number.isFinite(v)?"–":`${v>=0?"+":"−"}${Math.abs(v).toFixed(1)}`;
+  const M=X.M, mapRow=(lbl,o)=>`<tr><td>${lbl}</td><td><b>${f1(o.F)} / ${f1(o.R)} mm</b></td><td>${pc(o.gF)} / ${pc(o.gR)}</td>${M.at?`<td>${f1(o.map.DF)}</td><td>${f1(o.map.DR)}</td><td>${o.map.BAL.toFixed(2)}%</td>`:""}</tr>`;
+  const calc=X.calc, calcOff = calc && (Math.abs(calc.F-X.now.F)>1 || Math.abs(calc.R-X.now.R)>1);
+  return `<section><h2>Ride height at speed <small>simulated from this stint · ${X.n.toLocaleString()} samples above 150 km/h</small></h2>
+   <div class="tablewrap"><table style="font-size:13px"><tr><th></th><th>Front / rear at speed</th><th>Skids on the ground (F / R)</th>${M.at?"<th>Downforce trim</th><th>Drag trim</th><th>Balance trim</th>":""}</tr>
+    ${mapRow("Now (measured)", X.now)}${mapRow("Best for this stint", X.best)}</table></div>
+   <p data-keep style="font-size:13px;margin:6px 0 0"><b>${sg(Math.round((X.best.F-X.now.F)*2)/2)} mm front, ${sg(Math.round((X.best.R-X.now.R)*2)/2)} mm rear</b> at speed (and the same on the static heights). ${X.best.how[0].toUpperCase()+X.best.how.slice(1)}: below ${f1(X.needF)} mm front or ${f1(X.needR)} mm rear the skids touch more than ${RH_GROUND_MAX*100}% of the time here${M.at&&Number.isFinite(X.best.map.DF-X.now.map.DF)?`; iRacing's aero map puts it at ${sg(X.best.map.DF-X.now.map.DF)} downforce trim points, ${sg(X.best.map.DR-X.now.map.DR)} drag, balance ${X.best.map.BAL.toFixed(2)}% (now ${X.now.map.BAL.toFixed(2)}%)`:""}.</p>
+   ${M.at&&X.extrap?`<p class="muted" style="font-size:12px">The aero map is fitted from ${M.n} calculator points (front ${M.rangeF[0]}–${M.rangeF[1]}, rear ${M.rangeR[0]}–${M.rangeR[1]} mm): these heights are outside them, so its downforce and balance numbers are a rough guide.</p>`:""}
+   ${!M.at?`<p class="muted" style="font-size:12px">Aero map: ${M.n} calculator point${M.n===1?"":"s"} for this wing / gurney / dive-plane setting, 3 or more needed. In the garage, type a few different Front / Rear RH at Speed values into the Aero Calculator (for example ${Math.round(X.now.F)}/${Math.round(X.now.R)}, ${Math.round(X.now.F)+4}/${Math.round(X.now.R)}, ${Math.round(X.now.F)}/${Math.round(X.now.R)+6}) with the app open: each one is learned, and the downforce and balance appear here.</p>`:""}
+   ${calcOff?`<p data-keep style="font-size:13px;color:var(--warn)">Your Aero Calculator is set to ${f1(calc.F)} / ${f1(calc.R)} mm, but the car ran ${f1(X.now.F)} / ${f1(X.now.R)} mm: the garage's downforce, drag and balance numbers describe a car you aren't driving. Type the measured values in (the manual says to use the telemetry).</p>`:""}
+   <p class="muted" style="font-size:12px">How: the ride height is measured to the skid blocks, so 0 is the floor on the track. For every sample at speed, the lowest corner of each axle against that axle's average gives the bumps, roll and pitch the car sees here; moving the heights moves that cloud up or down (same springs). The best is the lowest point that keeps the skids off the track ${100-RH_GROUND_MAX*100}% of the time, since iRacing's aero map gives more downforce lower down. It's this track and this setup: stiffer heave / third springs or more fuel change it.</p></section>`;
+}
 function aeroCalcPoint(flatOrInfo){
   const flat = Array.isArray(flatOrInfo) ? flatOrInfo : flatten((flatOrInfo&&flatOrInfo.CarSetup)||{}, "CarSetup");
   const g=k=>{ const e=flat.find(e=>/aerobalancecalc|aerocalculator/i.test(e.path) && e.key.toLowerCase()===k); return e?parseFloat(e.raw):NaN; };
@@ -3616,6 +3728,7 @@ function aeroMapFit(car){
 }
 function aeroRef(run, A, S){
   const cp=aeroCalcPoint(run.setupFlat); aeroMapAdd(run.carPath, cp ? Object.assign(cp,{date:Date.now()}) : null);
+  try { aeroTrimAdd(run.carPath, aeroTrimPoint(run.setupFlat)); } catch(e){}
   const b0=cp?cp.b:NaN, fRef=cp?cp.f:A.rh&&A.rh.front, rRef=cp?cp.r:A.rh&&A.rh.rear, w0=cp&&Number.isFinite(cp.w)?cp.w:NaN;
   // % front per mm: your aero map when it has enough points, else from your stints, else the model (rake +0.25 %/mm, a lower front +0.2 %/mm on top)
   const bp=Object.values(LEARN||{}).filter(r=>r.car===run.carPath && r.aero && Number.isFinite(r.aero.fpct) && r.date>=LEARN_CUTOFF).map(r=>r.aero);
@@ -5243,7 +5356,8 @@ function finishRun(r, name){
   r.carPath=me.CarPath||""; r.carName=me.CarScreenName||r.carPath||"Car";
   const sess=(r.info.SessionInfo?.Sessions||[]); r.sessionType=sess.length? sess[sess.length-1].SessionType : "";
   r.setupFlat=flatten(r.info.CarSetup||{}, "CarSetup");
-  try { const p=aeroCalcPoint(r.setupFlat); if (p && r.carPath) aeroMapAdd(r.carPath, Object.assign(p,{date:Date.now()})); } catch(e){}   // each recording's calculator point joins the aero map
+  try { const p=aeroCalcPoint(r.setupFlat); if (p && r.carPath) aeroMapAdd(r.carPath, Object.assign(p,{date:Date.now()})); } catch(e){}
+  try { if (r.carPath) aeroTrimAdd(r.carPath, aeroTrimPoint(r.setupFlat)); } catch(e){}   // each recording's calculator point joins the aero map
   const m=name.match(/\d{4}-(\d\d)-(\d\d) (\d\d)-(\d\d)/);
   const trk=(r.info.WeekendInfo||{}).TrackDisplayShortName||"";
   r.short = m ? `${trk} ${m[2]}/${m[1]} ${m[3]}:${m[4]}`.trim() : name;
@@ -9514,7 +9628,8 @@ async function liveMeta(){
   if (!runs.length && !LIVE.autoLoad) { LIVE.autoLoad=true; LIVE.autoAt=Date.now(); autoLoadLatest(meta); }
   // every aero-calculator point you click through in the garage goes into this car's aero map
   try { const di=meta.info.DriverInfo||{}, me=(di.Drivers||[]).find(d=>d.CarIdx===di.DriverCarIdx), p=aeroCalcPoint(meta.info);
-    if (me && p && aeroMapAdd(me.CarPath, Object.assign(p,{date:Date.now()}))){ LIVE.aeroNew=(LIVE.aeroNew||0)+1; if (view==="aero") scheduleRender(false); } } catch(e){}
+    if (me && p && aeroMapAdd(me.CarPath, Object.assign(p,{date:Date.now()}))){ LIVE.aeroNew=(LIVE.aeroNew||0)+1; if (view==="aero") scheduleRender(false); }
+    if (me && aeroTrimAdd(me.CarPath, aeroTrimPoint(meta.info))){ LIVE.aeroNew=(LIVE.aeroNew||0)+1; if (view==="aero") scheduleRender(false); } } catch(e){}
   // iRacing sends the new setup a few seconds after you get in the car: if it changed while the stint is running,
   // the stint was driven on the new one (setups can only change in the garage), so take it over
   const R=LIVE.run, cs=meta.info.CarSetup;
