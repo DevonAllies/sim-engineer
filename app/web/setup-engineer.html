@@ -459,7 +459,7 @@ const WANT = ["SessionTime","Lap","LapDistPct","LapDist","Speed","Throttle","Thr
  "LFtempL","LFtempM","LFtempR","RFtempL","RFtempM","RFtempR","LRtempL","LRtempM","LRtempR","RRtempL","RRtempM","RRtempR",
  "LFwearL","LFwearM","LFwearR","RFwearL","RFwearM","RFwearR","LRwearL","LRwearM","LRwearR","RRwearL","RRwearM","RRwearR",
  "dcBrakeBias","dcTractionControl","dcABS","FuelLevel","LapLastLapTime","LapBestLapTime","LapDeltaToBestLap","PlayerCarInPitStall",
- "TrackWetness","Precipitation","WeatherDeclaredWet","PlayerTireCompound","AirTemp","TrackTempCrew"];   // wet or dry, and which tyres: models learn each separately
+ "TrackWetness","Precipitation","WeatherDeclaredWet","PlayerTireCompound","AirTemp","TrackTempCrew","SessionTimeOfDay","SolarAltitude"];   // wet or dry, and which tyres: models learn each separately
 
 function cstr(bytes){ let s=""; for(const b of bytes){ if(!b) break; s+=String.fromCharCode(b);} return s; }
 
@@ -1508,11 +1508,14 @@ function suggest(run, A){
     const toe = fr ? O(`Front toe-out ${cold?"+":"−"}0.5 mm`, C(SET.ftoe(run), cold?-0.5:+0.5)) : O(`Rear toe-in ${cold?"+":"−"}0.5 mm`, rear(SET.rtoe, cold?+0.5:-0.5));
     // camber only when the spread across the tyre agrees (never "more camber" when the inside is already too hot)
     const camOK = cs.every(c=>!want[c] || !want[c].camber || Math.sign(want[c].camber)===(cold?-1:1));
-    add(by>5?2:1, "Tyres", `${axle} tyres ${cold?"below":"above"} the working window (about ${Math.round(val)}°C vs ${TW.lo}–${TW.hi}°C)`,
-      [O(`${axle} starting pressure ${cold?"−3":"+3"} kPa`, fb(SET.press, cold?-3:+3)), toe, ...(camOK ? [O(`${axle} camber ${cold?"−0.2° (more)":"+0.2° (less)"}`, fb(SET.camber, cold?-0.2:+0.2))] : [])],
-      cold ? `The ${axle.toLowerCase()} tyres run about ${by}°C under the temperature where they grip best, so they never fully switch on. Less pressure lets the tyre flex more and build heat; a little more toe scrubs it gently on the straights; more camber works the inside edge harder. Driving helps too: brake firmly and weave on the out lap, and keep the car moving around a bit more.${TW.front<TW.lo-2&&TW.rear<TW.lo-2?" Both ends are cold, so the track (or the air) is probably cool: a smaller change at both ends usually beats a big one at one end.":""}`
-           : `The ${axle.toLowerCase()} tyres run about ${by}°C over their best temperature, so they lose grip and wear faster as the stint goes on. More pressure means less flex and less heat; less toe means less scrub; less camber takes load off the inside edge. Smoother driving with less sliding helps as much as any setup change.${RACE.type==="endurance"?" For an endurance race this matters most: hot tyres fall away over a double stint.":""}`,
-      `${cs.map(c=>TW.tyres[c]?`${c} ${Math.round(TW.tyres[c].eq)}°C`:"").filter(Boolean).join(", ")} (${TW.how}${TW.off?`, ${A.endTyres.src}`:""}). Window ${TW.lo}–${TW.hi}°C on the garage reading, a general GT3 figure you can change under Targets.`, "medium");
+    // pressure only when the hot pressure has room: lowering it to add heat must not drop the hot pressure below its window (and the reverse)
+    const hotAx=mean(cs.map(c=>A.endTyres&&A.endTyres.t[c]&&A.endTyres.t[c].hot).filter(Number.isFinite)), pRoom=!Number.isFinite(hotAx)||!Number.isFinite(+S.hotMin) ? true : cold ? hotAx-3.3>=+S.hotMin : hotAx+3.3<=+S.hotMax;
+    const trustT=tempTrusted(TW);
+    add(!trustT?1:by>5?2:1, "Tyres", `${axle} tyres ${cold?"below":"above"} the working window (about ${Math.round(val)}°C vs ${TW.lo}–${TW.hi}°C)`,
+      [...(pRoom?[O(`${axle} starting pressure ${cold?"−3":"+3"} kPa`, fb(SET.press, cold?-3:+3))]:[]), toe, ...(camOK ? [O(`${axle} camber ${cold?"−0.2° (more)":"+0.2° (less)"}`, fb(SET.camber, cold?-0.2:+0.2))] : [])],
+      cold ? `The ${axle.toLowerCase()} tyres run about ${by}°C under the temperature where they grip best, so they never fully switch on. ${pRoom?"Less pressure lets the tyre flex more and build heat; ":""}A little more toe scrubs it gently on the straights; more camber works the inside edge harder. Driving helps too: brake firmly and weave on the out lap, and keep the car moving around a bit more.${TW.front<TW.lo-2&&TW.rear<TW.lo-2?" Both ends are cold, so the track (or the air) is probably cool: a smaller change at both ends usually beats a big one at one end.":""}`
+           : `The ${axle.toLowerCase()} tyres run about ${by}°C over their best temperature, so they lose grip and wear faster as the stint goes on. ${pRoom?"More pressure means less flex and less heat; ":""}Less toe means less scrub; less camber takes load off the inside edge. Smoother driving with less sliding helps as much as any setup change.${RACE.type==="endurance"?" For an endurance race this matters most: hot tyres fall away over a double stint.":""}`,
+      `${cs.map(c=>TW.tyres[c]?`${c} ${Math.round(TW.tyres[c].eq)}°C`:"").filter(Boolean).join(", ")} (${TW.how}${TW.off?`, ${A.endTyres.src}`:""}). Window ${TW.lo}–${TW.hi}°C on the garage reading, a general GT3 figure you can change under Targets.${trustT?"":" Not measured for this car yet and the tyre temperature offset is estimated, so treat this as a hint; the hot pressure is the firm check."}${pRoom?"":` Pressure isn't offered: the hot pressure (${fmt(hotAx,0)} kPa) would leave its ${S.hotMin}–${S.hotMax} kPa window.`}`, trustT?"medium":"low");
   }
   const pressDone = new Set();
   for (const [axle,L,R] of [["Front","LF","RF"],["Rear","LR","RR"]]){
@@ -1583,6 +1586,20 @@ function suggest(run, A){
         "Over a long stint, too-low pressure overheats and wears the tyre, too-high loses grip. This aims for the middle of the window (you can change the window under Targets).",
         `Average hot pressure over later laps.`,"low");
   }
+
+  // Tyres outside their window: say so, and point back at what worked (the last stint here that was inside it), or at what else
+  // to change when pressure can't get there. Hot pressure is measured, so it's judged firmly; the temperature window only when
+  // it's this car's own (measured from grip, or with a real garage reading), not the generic one with an estimated offset.
+  try { const X=outOfWindow(run, A, S);
+    if (X && X.out.length){
+      const opts=[], prev=X.prev;
+      if (prev){ const sF=X.e.F, sR=X.e.R, fix=prev.adj;
+        opts.push(O(`Back to ${prev.sPF}${Number.isFinite(prev.sPR)&&prev.sPR!==prev.sPF?` / ${prev.sPR}`:""} kPa (the ${prev.when} stint, inside the window)`, sF.map(e=>CS(e,`${prev.sPF} kPa`)), sR.map(e=>CS(e,`${Number.isFinite(prev.sPR)?prev.sPR:prev.sPF} kPa`))));
+        if (fix && Math.abs(fix-prev.sPF)>=1) opts.push(O(`${fix} kPa: those pressures corrected for today's ${fmt(X.tNow,0)}°C track`, [...sF,...sR].map(e=>CS(e,`${fix} kPa`)))); }
+      if (Number.isFinite(X.model) && !opts.some(o=>o.label.startsWith(X.model+" "))) opts.push(O(`${X.model} kPa: the gas-law model for today's temperatures`, [...X.e.F,...X.e.R].map(e=>CS(e,`${X.model} kPa`))));
+      add(3,"Tyres",`Tyres outside their window: ${X.out.map(o=>o.txt).join("; ")}`, opts,
+        `${X.why} ${prev?`The last stint here inside the window was ${prev.when}: ${prev.sPF} kPa start, ${fmt(prev.pF,0)} kPa hot, at ${fmt(prev.trackT,0)}°C track${Number.isFinite(prev.dT)&&Math.abs(prev.dT)>=3?` (${Math.abs(prev.dT).toFixed(0)}°C ${prev.dT>0?"warmer":"cooler"} than now, so the same pressures run ${prev.dT>0?"cooler":"hotter"} today; the second option corrects for that)`:""}.`:`No stint here has been inside the window yet, so there's nothing to go back to.`} ${X.other}`,
+        X.detail, prev?"medium":"low"); } } catch(e){ console.error("outOfWindow", e); }
 
   // Tyre wear (endurance: will the set last a double stint?)
   const Wr = A.wear;
@@ -3362,7 +3379,7 @@ function render(){
     graphs: () => { try { return graphsHTML(run, A, S); } catch(e){ console.error(e); return `<section><h2>Graphs</h2><p class="muted">Couldn't draw the graphs for this stint (${esc(e.message)}).</p></section>`; } },
     tyres: () => `<section><h2>Tyres <small>temperatures, pressures, camber and wear</small></h2><div class="two"><div>${tiresHTML(A,S,run)}</div><div>${wearHTML(A)}
         <div class="grid" style="margin-top:10px"><div class="stat"><div class="k">Rear wheelspin</div><div class="v">${fmt((A.spin||0)*100,0)}%</div><div class="s">of throttle &gt;60% samples</div></div>
-        <div class="stat"><div class="k">Inside rear spin</div><div class="v">${fmt((A.inSpin||0)*100,0)}%</div><div class="s">while cornering on power</div></div></div></div></div></section>` + tyreModelHTML(run, A, S) + racePressureHTML(run, A, S) + safe(()=>modelRangeHTML(run, "Tyre models"),"range") + safe(()=>tyreThermalHTML(run, A, S),"thermal") + safe(()=>gripTempHTML(run, A, S),"griptemp") + safe(()=>tyreHeatHTML(run, A, S),"heat") + areaCards("tyres"),
+        <div class="stat"><div class="k">Inside rear spin</div><div class="v">${fmt((A.inSpin||0)*100,0)}%</div><div class="s">while cornering on power</div></div></div></div></div></section>` + tyreModelHTML(run, A, S) + racePressureHTML(run, A, S) + safe(()=>nightPlanHTML(run, A, S),"night") + safe(()=>modelRangeHTML(run, "Tyre models"),"range") + safe(()=>tyreThermalHTML(run, A, S),"thermal") + safe(()=>gripTempHTML(run, A, S),"griptemp") + safe(()=>tyreHeatHTML(run, A, S),"heat") + areaCards("tyres") + safe(()=>tyreCsvHTML(run, A),"tyrecsv"),
     aero: () => safe(()=>rhSimHTML(run, A),"rhSim") + safe(()=>pointsHTML(run, A),"points") + safe(()=>platStatusHTML(run, A, S),"Aero platform at a glance") + safe(()=>aeroHTML(run, A, S),"aero") + safe(()=>rakeChartsHTML(run, A, S),"rakeCharts") + safe(()=>fastCornersHTML(run, A, S),"fastCorners") + safe(()=>downforceHTML(run, A),"downforce") + safe(()=>bumpHTML(run, A),"bump") + safe(()=>bottomHTML(run, A),"bottom") + safe(()=>platSimHTML(run, A, S),"platSim") + safe(()=>rhcHTML(run, A, S),"rhc") + safe(()=>aeroCmpHTML(run, A, S),"aeroCmp") + safe(()=>optimalRakeHTML(run, A, S),"optimalRake") + safe(()=>rakePhasesHTML(run, A, S),"rakePhases") + safe(()=>aeroOptionsHTML(run, A, S),"aeroOptions") + safe(()=>aeroMapHTML(run, A),"aeroMap") + safe(()=>areaCards("aero"),"cards"),
     balance: () => safeBalanceFeel(run, A) + `<section><h2>Balance <small>understeer angle in degrees (front wheel): higher = more understeer</small></h2>
    ${balanceReady(run,A)?"":`<div class="sugg p2" style="margin:0 0 10px"><h3>First read only</h3><p style="margin:4px 0 0">${balanceWait(run,A)}</p></div>`}
@@ -3426,6 +3443,7 @@ function render(){
   if (view==="laps") drawTrace(run,A);
   if (view==="dampers"){ try { drawRoll(run,A); } catch(e){ console.error("roll", e); } for (const c of Object.keys(A.damp||{})) drawHist($("#dh"+c), A.damp[c].hist); }
   wireSugInputs(run); wireRace(run); wireFfb(); wireTabs(); if (view==="learn") wireLearn(run);
+  if (view==="tyres"){ wireTyreCsv(run, A); wireNightPlan(); }
   document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>{ view=b.dataset.goto; render(); window.scrollTo(0,0); });
   document.querySelectorAll("[data-rot]").forEach(b=>b.onclick=()=>{ ROT_SEL=b.dataset.rot; const y=window.scrollY; render(); window.scrollTo(0,y); });
 }
@@ -5146,15 +5164,17 @@ const tyreModelOf = (run,A,S) => A._tm!==undefined ? A._tm : (A._tm = tyreTempMo
 // 2 points per kPa of hot pressure over the target (and under it, for endurance). Temperature and hot pressure come from your models.
 function bestPressure(run, A, S, M){
   const TW=M.TW, x=M.cross, perKpa = x && Number.isFinite(x.perKpa) ? x.perKpa : 0, minP=+S.minPress||0, endu=RACE.type==="endurance";
-  const out={perKpa, measured: !!(x && Number.isFinite(x.perKpa)), minP, ax:{}};
+  const out={perKpa, measured: !!(x && Number.isFinite(x.perKpa)), minP, ax:{}}, tTrust=tempTrusted(TW); out.tTrust=tTrust;
   for (const [ax,c,T] of [["F","leftfront",TW.front],["R","leftrear",TW.rear]]){
     const e=SET.press(run,c), p0=e?parseFloat(e.raw):NaN; if (!Number.isFinite(p0) || !Number.isFinite(T)) continue;
     const g=M.gas[ax+"x"], hot0 = g && Number.isFinite(g.now) ? g.now : NaN, slope = g && Number.isFinite(g.slope) ? g.slope : 0;
     const lo=Math.max(minP||p0-12, p0-12), rows=[];
     for (let p=Math.ceil(lo); p<=p0+12; p++){
-      const t=T+perKpa*(p-p0), hot=Number.isFinite(hot0) ? hot0*p/p0 + slope*perKpa*(p-p0) : NaN;   // gas law, plus the extra heat's own pressure rise
-      const out_=Math.max(0,TW.lo-t)+Math.max(0,t-TW.hi), over=Number.isFinite(hot)&&Number.isFinite(S.hotMax)?Math.max(0,hot-S.hotMax):0, under=endu&&Number.isFinite(hot)&&Number.isFinite(S.hotMin)?Math.max(0,S.hotMin-hot):0;
-      rows.push({p, t, hot, cost:(p-(minP||lo))+out_+2*over+2*under, out:out_, over, under}); }
+      const t=T+perKpa*(p-p0), hot=Number.isFinite(hot0) ? (hot0+ATM)*(p+ATM)/(p0+ATM)-ATM + slope*perKpa*(p-p0) : NaN;   // gas law (absolute pressures), plus the extra heat's own pressure rise
+      // the temperature window counts fully only when it's this car's own; a generic window with an estimated offset is only a hint.
+      // Under the hot-pressure window counts in every race type: an under-pressured tyre squirms and overheats inside
+      const out_=(Math.max(0,TW.lo-t)+Math.max(0,t-TW.hi))*(tTrust?1:0.25), over=Number.isFinite(hot)&&Number.isFinite(S.hotMax)?Math.max(0,hot-(S.hotMax-1)):0, under=Number.isFinite(hot)&&Number.isFinite(S.hotMin)?Math.max(0,(S.hotMin+1)-hot):0;   // 1 kPa inside the edges
+      rows.push({p, t, hot, cost:(p-(minP||lo))+out_+5*over+5*under, out:out_, over, under}); }   // leaving the hot-pressure window outweighs the grip of a lower pressure
     if (!rows.length) continue;
     const pick=rows.reduce((a,b)=>b.cost<a.cost-1e-9?b:a);
     out.ax[ax]={p0, e, T, hot0, rows, pick, cur:rows.find(r=>r.p===Math.round(p0))};
@@ -5202,6 +5222,164 @@ function racePressure(run, A, S){
   return {tRace, aRace, tNow, aNow, n:use.length, here:use.every(p=>p.same), slope, slopeSrc, TeffRace, target, start, set, clamped:start<minP-0.5, hotSet:hotAt(set), hotAt, now:sp,
     rows:[-10,-5,0,5,10].map(d=>{ const tr=tRace+d, Te=TeffRef+slope*(tr-tRef), s=(target+ATM)*(aRace+273.15)/(Te+273.15)-ATM; return {track:tr, start:Math.max(minP,Math.round(s))}; })};
 }
+// Is the tyre outside its window this stint? Hot pressure (measured) against the hot window; temperature against the tyre window
+// only when that window can be trusted (this car's own, from grip, or a real garage reading for the offset). Returns what's out,
+// the last stint at this car / track / surface that was inside, and the pressures that would put it back.
+function tempTrusted(TW){ return !!TW && ((TW.measured && TW.measured.sure) || /measured this stint|remembered/.test(TW.how||"")) && !(TW.generic && TW.lo===TW.generic.lo && TW.hi===TW.generic.hi && !/measured this stint/.test(TW.how||"")); }
+function outOfWindow(run, A, S){
+  const TW=A.tw||tyreWindow(run,A,S), T=A.endTyres&&A.endTyres.t; if (!T) return null;
+  const hot=cs=>{ const v=cs.map(c=>T[c]&&T[c].hot).filter(Number.isFinite); return v.length?mean(v):NaN; };
+  const hF=hot(["LF","RF"]), hR=hot(["LR","RR"]), lo=+S.hotMin, hi=+S.hotMax, out=[];
+  const pOut=(ax,v)=>Number.isFinite(v)&&Number.isFinite(lo)&&(v<lo-1||v>hi+1) ? out.push({ax, kind:"p", v, txt:`${ax==="F"?"fronts":"rears"} ${fmt(v,0)} kPa hot (window ${lo}–${hi})`, low:v<lo}) : 0;
+  pOut("F",hF); pOut("R",hR);
+  const trust=tempTrusted(TW);
+  if (trust && TW) for (const [ax,v] of [["F",TW.front],["R",TW.rear]]) if (Number.isFinite(v) && (v<TW.lo-2 || v>TW.hi+2)) out.push({ax, kind:"t", v, txt:`${ax==="F"?"fronts":"rears"} ${fmt(v,0)}°C (window ${TW.lo}–${TW.hi}°C)`, low:v<TW.lo});
+  const e={F:["leftfront","rightfront"].map(c=>SET.press(run,c)).filter(Boolean), R:["leftrear","rightrear"].map(c=>SET.press(run,c)).filter(Boolean)};
+  const wi=run.info.WeekendInfo||{}, tNow=parseFloat(wi.TrackSurfaceTemp), aNow=parseFloat(wi.TrackAirTemp), trk=learnTrackOf(run);
+  const inWin=r=>{ const t=r.tyreT; if (!t || !Number.isFinite(t.pF) || !Number.isFinite(t.sPF)) return false; if (Number.isFinite(lo) && (t.pF<lo-1 || t.pF>hi+1)) return false;
+    if (trust && Number.isFinite(t.F) && (t.F<TW.lo-2 || t.F>TW.hi+2 || (Number.isFinite(t.R) && (t.R<TW.lo-2 || t.R>TW.hi+2)))) return false; return true; };
+  const cand=Object.values(LEARN||{}).filter(r=>r.car===run.carPath && r.track===trk && r.id!==run.learnedId && r.laps>=3 && sameSurface(r,run) && inWin(r) && r.date<runDate(run)+60e3).sort((a,b)=>b.date-a.date);
+  let prev=null; if (cand.length){ const r=cand[0], t=r.tyreT, dT=Number.isFinite(r.trackT)&&Number.isFinite(tNow)?r.trackT-tNow:NaN;
+    // same hot pressure at today's temperatures: tyre gas temperature moves ~0.6°C per °C of track; set at the air temperature
+    let adj=null; if (Number.isFinite(dT) && Number.isFinite(r.airT) && Number.isFinite(aNow)){ const Te=(t.pF+ATM)*(r.airT+273.15)/(t.sPF+ATM)-273.15-0.6*dT;
+      adj=Math.max(+S.minPress||0, Math.round((t.pF+ATM)*(aNow+273.15)/(Te+273.15)-ATM)); }
+    prev={sPF:t.sPF, sPR:t.sPR, pF:t.pF, trackT:r.trackT, dT, adj, when:new Date(r.date).toLocaleString([], {day:"2-digit", month:"short", hour:"2-digit", minute:"2-digit"})}; }
+  let model=NaN; try { const RP=racePressure(run,A,Object.assign({},S)); if (RP){ const wiT=RP.tNow, aT=RP.aNow; const Te=RP.TeffRace+RP.slope*((wiT||RP.tRace)-RP.tRace);
+    model=Math.max(+S.minPress||0, Math.round((RP.target+ATM)*((aT||RP.aRace)+273.15)/(Te+273.15)-ATM)); } } catch(e){}
+  const pOk=out.every(o=>o.kind!=="p"), tLow=out.some(o=>o.kind==="t"&&o.low), tHigh=out.some(o=>o.kind==="t"&&!o.low);
+  const why = out.some(o=>o.kind==="p") ? `The hot pressure is ${out.some(o=>o.kind==="p"&&o.low)?"below":"above"} the ${lo}–${hi} kPa window you set, ${out.some(o=>o.kind==="p"&&o.low)?"so the tyre is under-pressured: it squirms, overheats inside and wears":"so the contact patch shrinks and grip drops"}.`
+    : `The tyres run ${tLow?"cold":"hot"} for this car's window, but the hot pressure is already in its window, so pressure isn't the thing to change.`;
+  const other = pOk && (tLow||tHigh) ? (tLow?"To add heat without leaving the pressure window: more negative camber, more toe, closed brake ducts (where the car has them), or stiffer anti-roll bars. Lowering pressure further drops the hot pressure out of its window."
+                                                                         :"To lose heat: less camber or toe, open brake ducts, softer bars.")
+    : out.some(o=>o.kind==="p") ? `Starting pressure moves the hot pressure about 1:1 (a kPa more at the start is about a kPa more hot), so ${out.some(o=>o.kind==="p"&&o.low)?"raise":"lower"} it rather than chase the temperature with camber or toe.` : "";
+  return {out, prev, model, e, tNow, why, other, trust,
+    detail:`Hot pressures this stint: fronts ${fmt(hF,1)}, rears ${fmt(hR,1)} kPa. Tyre temperature ${fmt(TW&&TW.front,0)} / ${fmt(TW&&TW.rear,0)}°C (${TW?TW.how:""})${trust?"":"; the temperature window is generic or the offset estimated, so only the hot pressure is judged"}.`}; }
+// ---------- night running: temperature by time of day, and the starting pressure for each stint of an endurance race ----------
+// Each stint keeps the track (crew) and air temperature it actually ran in, per 15 minutes of in-sim time of day, and the sun's height.
+// Across every car's stints at a track that gives the track's temperature through the day and night; the gas law, calibrated on
+// your stints (how hot the air in the tyre got for the track temperature), turns each race stint's temperature into a starting pressure.
+function stintClimate(run, A){
+  const ch=run.ch, L=(A.laps||[]).filter(l=>l.e>l.s); if (!L.length || !ch.TrackTempCrew || !ch.AirTemp) return null;
+  const tr=[], ai=[], td=[], su=[], bins={}, ok=(v,a,b)=>Number.isFinite(v)&&v>a&&v<b;
+  for (const l of L) for (let j=l.s;j<l.e;j+=30){ const t=ch.TrackTempCrew[j], a=ch.AirTemp[j], d=ch.SessionTimeOfDay?ch.SessionTimeOfDay[j]:NaN, sn=ch.SolarAltitude?ch.SolarAltitude[j]*180/Math.PI:NaN;
+    if (!ok(t,-30,90) || !ok(a,-30,60)) continue; tr.push(t); ai.push(a); if (ok(sn,-91,91)) su.push(sn);
+    if (Number.isFinite(d)){ td.push(d); const b=Math.floor(((d%86400)+86400)%86400/900); (bins[b]=bins[b]||[]).push([t,a,sn]); } }
+  if (!tr.length) return null; const r1=v=>Number.isFinite(v)?+v.toFixed(1):null;
+  return {track:r1(median(tr)), air:r1(median(ai)), tod:td.length?Math.round(median(td)):null, sun:su.length?r1(median(su)):null,
+    h:Object.entries(bins).map(([b,v])=>[+b*15+7.5, r1(median(v.map(x=>x[0]))), r1(median(v.map(x=>x[1]))), r1(median(v.map(x=>x[2]).filter(Number.isFinite)))])}; }
+// the track's temperature through the day, from every stint there (any car): minutes of the day → {track, air, sun, gap}
+function todCurve(run, A){
+  const trk=learnTrackOf(run), B={}; const add=h=>{ for (const [m,t,a,sn] of h||[]) if (Number.isFinite(t)&&Number.isFinite(a)) (B[Math.round(m)]=B[Math.round(m)]||[]).push([t,a,sn]); };
+  for (const r of Object.values(LEARN||{})) if (r.track===trk && r.clim && !r.wet) add(r.clim.h);
+  if (!(LEARN||{})[run.learnedId]){ const c=stintClimate(run,A); if (c) add(c.h); }
+  const P=Object.entries(B).map(([m,v])=>({m:+m, track:median(v.map(x=>x[0])), air:median(v.map(x=>x[1])), sun:median(v.map(x=>x[2]).filter(Number.isFinite)), n:v.length})).sort((a,b)=>a.m-b.m);
+  if (!P.length) return null;
+  const at=m=>{ m=((m%1440)+1440)%1440;
+    let a=P[P.length-1], b=P[0]; for (const p of P) if (p.m<=m) a=p; for (let i=P.length-1;i>=0;i--) if (P[i].m>=m) b=P[i];
+    const da=((m-a.m)+1440)%1440, db=((b.m-m)+1440)%1440, w=da+db>0?da/(da+db):0, mix=(x,y)=>Number.isFinite(x)&&Number.isFinite(y)?x+(y-x)*w:Number.isFinite(x)?x:y;
+    return {m, track:mix(a.track,b.track), air:mix(a.air,b.air), sun:mix(a.sun,b.sun), gap:Math.min(da,db)}; };
+  return {P, at}; }
+// starting pressure for a track / air temperature (temperatures measured during the stints), calibrated on your stints
+function climPressure(run, A, S){
+  const target=(S.hotMin+S.hotMax)/2, pts=[]; if (!Number.isFinite(target)) return null;
+  for (const r of Object.values(LEARN||{})) if (r.car===run.carPath && r.clim && r.laps>=3 && sameSurface(r,run) && r.tyreT && Number.isFinite(r.tyreT.pF) && Number.isFinite(r.tyreT.sPF) && Number.isFinite(r.clim.track) && Number.isFinite(r.clim.air) && r.date>=LEARN_CUTOFF)
+    pts.push({track:r.clim.track, Teff:(r.tyreT.pF+ATM)*(r.clim.air+273.15)/(r.tyreT.sPF+ATM)-273.15, same:r.track===learnTrackOf(run)});
+  if (!(LEARN||{})[run.learnedId]){ const c=stintClimate(run,A), T=A.endTyres&&A.endTyres.t, sp=parseFloat((SET.press(run,"leftfront")||{}).raw), hot=T&&T.LF&&T.RF?(T.LF.hot+T.RF.hot)/2:NaN;
+    if (c && Number.isFinite(sp) && Number.isFinite(hot)) pts.push({track:c.track, Teff:(hot+ATM)*(c.air+273.15)/(sp+ATM)-273.15, same:true}); }
+  const use=pts.filter(p=>p.same).length>=2?pts.filter(p=>p.same):pts; if (!use.length) return null;
+  const spread=Math.max(...use.map(p=>p.track))-Math.min(...use.map(p=>p.track)); let slope=0.6, src="estimated: +0.6°C in the tyre per °C of track, until you've run a few °C apart";
+  if (use.length>=4 && spread>=4){ const c=fitLS(use.map(p=>[p.track]), use.map(p=>p.Teff)); if (c && c[1]>0 && c[1]<2){ slope=c[1]; src=`measured over ${use.length} stints, ${spread.toFixed(0)}°C of track temperature apart`; } }
+  const tRef=median(use.map(p=>p.track)), TeRef=median(use.map(p=>p.Teff+slope*(tRef-p.track))), minP=+S.minPress||0;
+  const at=(track,air)=>{ const Te=TeRef+slope*(track-tRef), st=(target+ATM)*(air+273.15)/(Te+273.15)-ATM; return {start:st, set:Math.max(minP,Math.round(st)), Te, clamped:st<minP-0.5}; };
+  return {at, n:use.length, slope, src, tRef, spread}; }
+// the sun's height at any sim time of day: the track's latitude and the date give the arc; solar noon (in the sim's clock) is fitted to
+// the sun heights measured during your stints there, so hours you haven't driven are still labelled day or night correctly
+function sunModel(run, C){
+  const wi=run.info.WeekendInfo||{}, wo=wi.WeekendOptions||{}, lat=parseFloat(wi.TrackLatitude); if (!Number.isFinite(lat)) return null;
+  const d=new Date(String(wo.Date||"").trim()||Date.now()), doy=Math.floor((d-new Date(d.getFullYear(),0,0))/864e5)||172;
+  const R=Math.PI/180, dec=23.44*Math.sin(2*Math.PI*(284+doy)/365)*R, phi=lat*R;
+  const alt=(m,noon)=>Math.asin(Math.sin(phi)*Math.sin(dec)+Math.cos(phi)*Math.cos(dec)*Math.cos((m-noon)/4*R))/R;
+  const pts=(C?C.P:[]).filter(p=>Number.isFinite(p.sun)); let noon=13*60, err=Infinity;
+  if (pts.length) for (let n=600;n<=900;n++){ const e=pts.reduce((a,p)=>a+(alt(p.m,n)-p.sun)**2,0); if (e<err){ err=e; noon=n; } }
+  return {at:m=>alt(m,noon), noon, fitted:pts.length>0}; }
+const hhmm=m=>{ m=((Math.round(m)%1440)+1440)%1440; return String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0"); };
+function nightPlanHTML(run, A, S){
+  if (RACE.type!=="endurance") return "";
+  const C=todCurve(run,A), PM=climPressure(run,A,S), wo=(run.info.WeekendInfo||{}).WeekendOptions||{}, SUN=sunModel(run,C);
+  const tod0=(()=>{ const m=String(wo.TimeOfDay||"").match(/(\d+):(\d+)\s*(am|pm)?/i); if (!m) return 14*60; let h=+m[1]; if (m[3]){ h=h%12; if (/pm/i.test(m[3])) h+=12; } return h*60+ +m[2]; })();
+  const start=Number.isFinite(+RACE.startTod)&&RACE.startTod!==undefined?+RACE.startTod:tod0, speed=+RACE.speedup>0?+RACE.speedup:(parseFloat(wo.EarthRotationSpeedupFactor)||1);
+  const di=run.info.DriverInfo||{}, tank=(parseFloat(di.DriverCarFuelMaxLtr)||0)*(parseFloat(di.DriverCarMaxFuelPct)||1), lap=(A.rep&&A.rep.length?median(A.rep.map(l=>l.time)):A.best.time)||100;
+  const own=+RACE.stintMin>0, stintL=own?+RACE.stintMin:(tank>0&&A.fuelPerLap>0?Math.floor(tank/A.fuelPerLap)*lap/60:60), mins=+RACE.minutes||360, n=Math.min(60,Math.max(1,Math.ceil(mins/stintL)));
+  const cur=(()=>{ try { return stintClimate(run,A); } catch(e){ return null; } })();
+  const rows=[]; for (let i=0;i<n;i++){ const t0=i*stintL, tm=Math.min(mins, t0+stintL/2), m0=start+t0*speed, mm=start+tm*speed; let c=C?C.at(mm):null;
+    const sun=SUN?SUN.at(mm):(c&&c.gap<=60?c.sun:NaN), far=!c||c.gap>90;
+    // not driven near this time: at night the track sits close to the air (no sun on it); take the coolest air you've measured here
+    if (c && far && sun<0){ const air=Math.min(...C.P.map(p=>p.air)); c=Object.assign({}, c, {track:Math.max(air, Math.min(...C.P.map(p=>p.track))-3), air, guess:true}); }
+    const p=c&&PM?PM.at(c.track,c.air):null;
+    rows.push({i:i+1, m0, mm, c, p, sun, night:Number.isFinite(sun)?sun<0:null, est:!c||c.gap>60}); }
+  const ctl=`<div class="row" style="gap:10px;flex-wrap:wrap;align-items:center;margin:0 0 8px;font-size:13px">
+     <label class="muted">Race starts at <input id="npstart" type="time" value="${hhmm(start)}" style="width:96px"> in the sim</label>
+     <label class="muted">Time runs <input id="npspeed" type="number" min="1" max="24" step="1" value="${speed}" style="width:52px">× real time</label>
+     <label class="muted">Stints of <input id="npstint" type="number" min="10" max="240" step="1" value="${Math.round(stintL)}" style="width:60px"> min${own?"":" (a full tank)"}</label>
+     <span class="muted">race ${mins} min (set next to Endurance)</span></div>`;
+  const cell=r=>{ if (!r.c) return `<td colspan="4" class="muted">no temperatures recorded at this track yet</td>`;
+    const lab=r.night===null?"–":r.night?"🌙 night":r.sun<8?"dusk / dawn":"day";
+    return `<td>${fmt(r.c.track,0)}°C${r.est?` <span class="warn" title="${r.c.guess?"not driven at night here yet: track taken as about the air temperature":`nearest recorded time is ${Math.round(r.c.gap)} min away`}">≈</span>`:""}</td><td>${fmt(r.c.air,0)}°C</td><td>${lab}</td><td style="font-weight:700">${r.p?`${r.p.set} kPa${r.p.clamped?' <span class="warn" title="the model wants less than the minimum">min</span>':""}`:"–"}</td>`; };
+  const gaps=rows.filter(r=>r.est).map(r=>hhmm(r.mm)), withP=rows.filter(r=>r.p), nP=withP.filter(r=>r.night), dP=withP.filter(r=>r.night===false);
+  let diffTxt=""; if (nP.length && dP.length){ const dn=mean(nP.map(r=>r.p.set))-mean(dP.map(r=>r.p.set)); if (Math.abs(dn)>=1.5)
+    diffTxt=`<p style="font-size:13px;margin:6px 0 0"><b>Night stints: about ${Math.abs(dn).toFixed(0)} kPa ${dn>0?"more":"less"} than day stints.</b> The cooler track heats the tyres less, so the day's starting pressure would run ${dn>0?"under":"over"} the ${S.hotMin}–${S.hotMax} kPa hot window at night. Change the pressures at each stop as the table says.</p>`; }
+  const curTxt=cur&&Number.isFinite(cur.tod)?`<p style="font-size:13px;margin:0 0 6px">This stint ran at <b>${hhmm(cur.tod/60)}</b> in the sim${Number.isFinite(cur.sun)?` (${cur.sun<0?"night":"day"}, sun ${cur.sun.toFixed(0)}°)`:""}: track ${fmt(cur.track,0)}°C, air ${fmt(cur.air,0)}°C, measured during the stint.${PM?` For these temperatures: <b>${PM.at(cur.track,cur.air).set} kPa</b>.`:""}</p>`:"";
+  return `<section><h2>Starting pressure stint by stint <small>day and night: each stint's own track and air temperature</small></h2>${ctl}${curTxt}
+   <div class="tablewrap"><table style="font-size:12px"><tr><th>Stint</th><th>Starts (sim time)</th><th>Track</th><th>Air</th><th></th><th>Starting pressure</th></tr>
+    ${rows.map(r=>`<tr${r.night?' style="background:rgba(90,110,200,.10)"':""}><td>${r.i}</td><td>${hhmm(r.m0)}</td>${cell(r)}</tr>`).join("")}</table></div>
+   ${diffTxt}
+   ${gaps.length?`<p class="muted" style="font-size:12px;margin:6px 0 0">≈ = no laps recorded near ${gaps.slice(0,6).join(", ")}${gaps.length>6?"…":""} yet, so those temperatures are filled in from the nearest times you've run. A few practice laps at those times (set the session's time of day to match) make them measured.</p>`:""}
+   <p class="muted" style="font-size:12px">How: every stint now keeps the track and air temperature it ran in, per 15 minutes of sim time, so the app learns this track's temperature through the day and night (from every car's stints here: ${C?C.P.length:0} quarter-hours so far). Each stint's starting pressure aims the hot pressure at the middle of ${S.hotMin}–${S.hotMax} kPa with the gas law, using how hot your tyres' air got for the track temperature${PM?` (${PM.n} stint${PM.n>1?"s":""}; ${PM.src})`:" (no stints with measured temperatures yet: drive one)"}. Stints driven before this update have no temperatures by time of day.</p></section>`; }
+function wireNightPlan(){
+  const st=$("#npstart"), sp=$("#npspeed"), sl=$("#npstint");
+  if (st) st.onchange=()=>{ const m=String(st.value).match(/(\d+):(\d+)/); RACE.startTod=m?+m[1]*60+ +m[2]:undefined; saveRace(); rerender(); };
+  if (sp) sp.onchange=()=>{ const v=parseFloat(sp.value); RACE.speedup=v>0?v:undefined; saveRace(); rerender(); };
+  if (sl) sl.onchange=()=>{ const v=parseFloat(sl.value); RACE.stintMin=v>0?v:undefined; saveRace(); rerender(); }; }
+// ---------- tyre temperatures and pressures as CSV, for another tool ----------
+// per lap: averages over the lap and the values at the end of it, per corner; per sample: every 0.1 s (from the 60 Hz telemetry).
+// Temperatures °C, pressures kPa, straight from iRacing's telemetry: surface (tempL/M/R) and carcass (tempCL/CM/CR) where the
+// recording has them. L/M/R are iRacing's left / middle / right of each tyre as seen from behind the car.
+const TCORN=["LF","RF","LR","RR"];
+function tyreCsv(run, A, mode){
+  const ch=run.ch, wi=run.info.WeekendInfo||{}, has=k=>ch[k]&&ch[k].length, n=ch.SessionTime?ch.SessionTime.length:0;
+  const chans=[]; for (const c of TCORN){ for (const [k,lab] of [["tempL","surf_L"],["tempM","surf_M"],["tempR","surf_R"],["tempCL","carcass_L"],["tempCM","carcass_M"],["tempCR","carcass_R"],["pressure","press_kPa"],["wearL","wear_L"],["wearM","wear_M"],["wearR","wear_R"]]) if (has(c+k)) chans.push([c+k, c+"_"+lab]); }
+  const start={}; for (const c of TCORN){ const e=SET.press(run,{LF:"leftfront",RF:"rightfront",LR:"leftrear",RR:"rightrear"}[c]); start[c]=e?parseFloat(e.raw):NaN; }
+  const q=v=>v===null||v===undefined||(typeof v==="number"&&!Number.isFinite(v))?"":typeof v==="number"?String(+v.toFixed(3)):/[",\n]/.test(String(v))?`"${String(v).replace(/"/g,'""')}"`:String(v);
+  const air=j=>has("AirTemp")?ch.AirTemp[j]:parseFloat(wi.TrackAirTemp), trk=j=>has("TrackTempCrew")?ch.TrackTempCrew[j]:has("TrackTemp")?ch.TrackTemp[j]:parseFloat(wi.TrackSurfaceTemp);
+  const head=["car","track","session","stint_start","lap"], rows=[];
+  const W=wetOf(run), base=[run.carName, ((wi.TrackDisplayName||"")+" "+(typeof wi.TrackConfigName==="string"?wi.TrackConfigName:"")).trim(), run.sessionType, (String(run.name||"").match(/\d{4}-\d\d-\d\d \d\d-\d\d-\d\d/)||[""])[0]];
+  if (mode==="laps"){
+    head.push("lap_time_s","clean","used","fuel_start_L","air_C","track_C","wet","tod_s", ...TCORN.map(c=>c+"_start_kPa"));
+    for (const [k,lab] of chans) head.push(lab+"_avg", lab+"_end");
+    for (const l of (A.laps||[]).filter(l=>l.full || l.time>20)){
+      const r=[...base, l.lap, l.time, !!(l.valid && l.off<0.5 && !l.cut), !!l.rep, has("FuelLevel")?ch.FuelLevel[l.s]:"", air(l.s), trk(l.s), W.wet?W.wetness:"dry", has("SessionTimeOfDay")?ch.SessionTimeOfDay[l.s]:"", ...TCORN.map(c=>start[c])];
+      for (const [k] of chans){ let s=0,m=0; for (let j=l.s;j<l.e;j+=6){ const v=ch[k][j]; if (Number.isFinite(v)){ s+=v; m++; } } r.push(m?s/m:"", ch[k][l.e-1]); }
+      rows.push(r); } }
+  else { // every 0.1 s
+    head.push("t_s","lap_pct","speed_kmh","throttle","brake","lat_g","long_g","fuel_L","air_C","track_C", ...chans.map(c=>c[1]));
+    const lapOf=new Int32Array(n).fill(-1); for (const l of (A.laps||[])) for (let j=l.s;j<l.e;j++) lapOf[j]=l.lap;
+    const step=Math.max(1, Math.round((run.tick||60)/10));
+    for (let j=0;j<n;j+=step){ if (has("IsOnTrack") && !ch.IsOnTrack[j]) continue;
+      rows.push([...base, lapOf[j]>=0?lapOf[j]:"", ch.SessionTime[j], has("LapDistPct")?ch.LapDistPct[j]:"", ch.Speed[j]*3.6, has("Throttle")?ch.Throttle[j]:"", has("Brake")?ch.Brake[j]:"", has("LatAccel")?ch.LatAccel[j]/9.81:"", has("LongAccel")?ch.LongAccel[j]/9.81:"", has("FuelLevel")?ch.FuelLevel[j]:"", air(j), trk(j), ...chans.map(([k])=>ch[k][j])]); } }
+  return {text:[head.join(","), ...rows.map(r=>r.map(q).join(","))].join("\r\n"), rows:rows.length, cols:head.length, chans:chans.length,
+    name:`${run.carPath} ${((wi.TrackName||"")+"").replace(/\s+/g,"-")} ${base[3]||new Date().toISOString().slice(0,16).replace(/[T:]/g,"-")} tyres ${mode==="laps"?"per lap":"10Hz"}`}; }
+function tyreCsvHTML(run, A){
+  const live = run.live && !run.ended, cs=TCORN.filter(c=>run.ch[c+"tempL"]||run.ch[c+"tempCM"]||run.ch[c+"pressure"]);
+  return `<section><h2>Tyre data for another tool <small>temperatures and pressures as CSV</small></h2>
+   <p style="font-size:13px;margin:0 0 6px">${cs.length?`This ${live?"live stint":"recording"} has ${["surface","carcass","pressure"].filter((k,i)=>cs.some(c=>run.ch[c+["tempM","tempCM","pressure"][i]])).join(", ")} data for ${cs.length} tyre${cs.length>1?"s":""}.`:"This stint has no tyre temperature or pressure channels (the live data only has some of them; the full recording has them all)."}</p>
+   <div class="row" style="gap:8px;flex-wrap:wrap"><button id="tcsvlap" ${cs.length?"":"disabled"}>Export per lap</button><button class="ghost" id="tcsvhz" ${cs.length?"":"disabled"}>Export every 0.1 s</button><span class="muted" id="tcsvmsg" style="font-size:12px"></span></div>
+   <p class="muted" style="font-size:12px;margin-top:6px">Per lap: lap time, fuel, air and track temperature, starting pressures, then for each tyre the average over the lap and the value at the end of it (surface L/M/R, carcass L/M/R, pressure, wear). Every 0.1 s: the same channels with speed, pedals, g-forces and fuel. °C and kPa; L/M/R are iRacing's left / middle / right of the tyre. The carcass readings only change when iRacing updates them (in the pits), so on track they hold the last value. Saved in your data folder under csv\\tyres.</p></section>`; }
+function wireTyreCsv(run, A){
+  for (const [id,mode] of [["tcsvlap","laps"],["tcsvhz","hz"]]){ const b=$("#"+id); if (!b) continue;
+    b.onclick=async()=>{ const m=$("#tcsvmsg"); try { const X=tyreCsv(run,A,mode);
+      if (window.se && window.se.tyresCsv){ const f=await window.se.tyresCsv(X.name, X.text); if (m) m.textContent = String(f).startsWith("ERR") ? f : `Saved ${X.rows.toLocaleString()} rows × ${X.cols} columns: ${f}`; }
+      else { const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob(["﻿"+X.text],{type:"text/csv"})); a.download=X.name+".csv"; a.click(); if (m) m.textContent=`Downloaded ${X.rows} rows.`; }
+    } catch(e){ if (m) m.textContent="Couldn't export: "+e.message; } }; } }
 function racePressureHTML(run, A, S){
   const R=racePressure(run,A,S); if (!R) return "";
   const raceSet=Number.isFinite(+RACE.trackT)&&RACE.trackT!=="";
@@ -6303,6 +6481,7 @@ function learnRecord(run, A, opts){
     // tyre temperature (garage-equivalent), hot and starting pressures, and tread used: for the temperature and wear models
     tyreT: A.tw ? {F:num(A.tw.front), R:num(A.tw.rear), sPF:num(parseFloat((SET.press(run,"leftfront")||{}).raw)), sPR:num(parseFloat((SET.press(run,"leftrear")||{}).raw)),
       pF: A.endTyres && A.endTyres.t.LF ? num((A.endTyres.t.LF.hot+A.endTyres.t.RF.hot)/2) : null} : null,
+    clim: (()=>{ try { return stintClimate(run, A); } catch(e){ return null; } })(),   // measured track / air temperature and time of day during the stint (night stints)
     wearUsed: A.wear && A.wear.laps>0 ? {laps:A.wear.laps, F:num(Math.max(...["LF","RF"].filter(c=>A.wear.t[c]).map(c=>100-A.wear.t[c].min))), R:num(Math.max(...["LR","RR"].filter(c=>A.wear.t[c]).map(c=>100-A.wear.t[c].min)))} : null,
     // tread used per lap (front / rear, worst tyre of the axle), for Hanna's double-stint call before she has measured it
     wearF:num(A.wear && A.wear.t.LF && A.wear.t.RF ? Math.max(A.wear.t.LF.perLap, A.wear.t.RF.perLap) : NaN), wearR:num(A.wear && A.wear.t.LR && A.wear.t.RR ? Math.max(A.wear.t.LR.perLap, A.wear.t.RR.perLap) : NaN)};
@@ -8891,6 +9070,9 @@ function tyreThermalHTML(run, A, S){
      ...(pr?[svgChart({title:`Predicted front hot pressure, starting at ${RP.set} kPa`, w:420, h:230, xr:[1,laps], yr:[Math.floor(Math.min(S.hotMin-4,...pr.map(p=>p[1]))), Math.ceil(Math.max(S.hotMax+4,...pr.map(p=>p[1])))], xl:"lap of the stint", yl:"kPa", xticks:6,
        bands:Number.isFinite(S.hotMin)?[{y0:S.hotMin, y1:S.hotMax, color:"#2a9d55", op:0.12}]:[], series:[{pts:pr, color:"#4a8fd8", width:2, label:"front"}]})]:[])])}
    <p style="margin:6px 0">${[w(F,"Front"), w(R,"Rear")].filter(Boolean).join(". ")}.</p>
+   ${(()=>{ if (tempTrusted(TW)) return ""; const outT=[F,R].some(x=>x && (x.Tinf<TW.lo-0.5 || x.Tinf>TW.hi+0.5)); if (!outT) return ""; const M=TW.measured, T=A.endTyres&&A.endTyres.t;
+     const hp=T?mean(["LF","RF"].map(c=>T[c]&&T[c].hot).filter(Number.isFinite)):NaN, sp=parseFloat((SET.press(run,"leftfront")||{}).raw);
+     return `<div class="sugg p1" data-keep style="margin:6px 0"><h3>Don't trust "under the window" here yet</h3><p style="margin:4px 0 0">The ${TW.lo}–${TW.hi}°C window is a generic one and the tyre temperature is ${esc(TW.how)}: neither is measured for this car yet.${M&&Number.isFinite(M.peak)?` Your own laps put the grip peak at about <b>${M.peak}°C</b> (${M.lo}–${M.hi}°C, from ${M.n} laps, not enough to be sure), which is where the tyres already run.`:""} The hot pressure is measured, so it's the firm check${Number.isFinite(hp)&&Number.isFinite(sp)?`: ${sp} kPa gave ${fmt(hp,0)} kPa hot on the fronts this stint (window ${S.hotMin}–${S.hotMax})`:""}. To settle the temperature, finish a stint by driving straight into the garage: iRacing's garage reading gives the real offset.</p></div>`; })()}
    <p class="muted" style="font-size:12px">How: each lap the tyre closes a share of the gap to the temperature it settles at, and that settling temperature rises with the track temperature. Both are fitted on every lap of your stints in this car (${(M.F||M.R).n} lap-to-lap steps, α ${fmt((M.F||M.R).alpha,2)} per lap${(M.F||M.R).bEst?"; only one track temperature in your data so far, so +0.6°C per °C of track is assumed":`, +${fmt((M.F||M.R).b,2)}°C per °C of track`}${Number.isFinite((M.F||M.R).perLoad)?`, +${fmt((M.F||M.R).perLoad,1)}°C per unit of the lap's cornering + braking load, so other tracks teach it too: this track's load is ${fmt((M.F||M.R).load,0)}`:"; from 0.14.3 each lap also stores how hard it works the tyres, so other tracks will count properly"}). Tyres start at the air temperature (no blankets). The pressure line uses the race starting pressure from the gas law above. Pressure and camber changes also move the temperature; this predicts the setup you're running.</p></section>`;
 }
 // --- wet or dry, and which tyre compound (each learns separately: dry data never predicts the wet) ---

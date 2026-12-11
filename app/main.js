@@ -243,6 +243,9 @@ ipcMain.handle('iracing:view', () => {
 ipcMain.handle('overlay:mouse', () => {});   // no longer used (0.16.11 passed the mouse through and took it over the handles; that didn't work over iRacing)
 // Tyre lines: the app's arrow buttons go to the overlay through here (the browser's storage event didn't reach it), and the overlay
 // notes what it receives in logs\tyres.txt, so a problem can be seen rather than guessed at
+// tyre temperatures and pressures of one stint as a CSV (for another tool): Documents\\Setup Engineer\\csv\\tyres\\<name>.csv, then shown in Explorer
+ipcMain.handle('tyres:csv', (_e, name, text) => { try { const d = path.join(DATA_DIR(), 'csv', 'tyres'); fs.mkdirSync(d, { recursive: true });
+  const f = path.join(d, String(name).replace(/[<>:"/\\|?*]+/g, ' ').slice(0, 150) + '.csv'); fs.writeFileSync(f, '\ufeff' + text); shell.showItemInFolder(f); return f; } catch (e) { return 'ERR ' + e.message; } });
 ipcMain.handle('tyres:nudge', (_e, m) => { const w = wins.tyres; if (!w || w.isDestroyed()) return false; w.webContents.send('tyres-nudge', m); return true; });
 ipcMain.handle('tyres:log', (_e, line) => { try { const d = path.join(DATA_DIR(), 'logs'); fs.mkdirSync(d, { recursive: true }); fs.appendFileSync(path.join(d, 'tyres.txt'), new Date().toISOString() + ' ' + String(line).slice(0, 500) + '\r\n'); } catch (e) {} });
 ipcMain.handle('overlay:edit', (_e, on) => { setEditMode(!!on); return editMode; });

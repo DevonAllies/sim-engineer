@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('se', {
   tyresNudge: (m) => ipcRenderer.invoke('tyres:nudge', m),
   onTyresNudge: (cb) => ipcRenderer.on('tyres-nudge', (_e, m) => cb(m)),
   tyresLog: (line) => ipcRenderer.invoke('tyres:log', line),
+  tyresCsv: (name, text) => ipcRenderer.invoke('tyres:csv', name, text),
   onOverlaysChanged: (cb) => ipcRenderer.on('overlays-changed', () => cb()),
   openLogos: () => ipcRenderer.invoke('logos:open'),
   publishPlan: (p) => ipcRenderer.invoke('plan:publish', p),
