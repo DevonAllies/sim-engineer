@@ -2012,7 +2012,7 @@ function graphsHTML(run, A, S){
         + note(`The car sinks as downforce builds with speed. Shaded: ${W?"iRacing's max-downforce window (front blue, rear orange)":"the target ride heights"}; where the clouds sit at the top end is your ride height at speed. The gap between the two clouds is your rake.`)); } }
   const more=(f,name)=>{ try { return f(run,A,S,{TL,marks,note,sub}); } catch(e){ console.error(name,e); return ""; } };
   return `<section><h2>Graphs <small>your clean laps (${A.rep.length}); corner numbers match the map</small></h2>${trackMapSVG(run,A,{note:false, phases:true, h:240, w:360})}${parts.join("")}</section>`
-    + more(graphsSetupHTML,"setup") + more(graphsDrivingHTML,"driving") + more(graphsEnduHTML,"endurance");
+    + more(graphsAnalysisHTML,"analysis") + more(graphsSetupHTML,"setup") + more(graphsDrivingHTML,"driving") + more(graphsEnduHTML,"endurance");
 }
 const GCOL={LF:"#4a8fd8", RF:"#1f5fb0", LR:"#e8803a", RR:"#c25a12"};
 const smallGrid = items => `<div style="display:flex;flex-wrap:wrap;gap:8px 14px">${items.map(x=>`<div style="flex:1 1 320px;max-width:420px">${x}</div>`).join("")}</div>`;
@@ -2142,6 +2142,160 @@ function graphsDrivingHTML(run, A, S, g){
         + note(`Blue: the highest RPM just before each upshift, by the gear you shifted out of. Gold: the RPM straight after each downshift, by the gear you went into. ${Number.isFinite(red)?`Red band: the limiter (${Math.round(red)} RPM). You sit on it about ${limS.toFixed(1)} s a lap: that's lost acceleration, shift a little earlier. `:""}Upshifts well below the shift light lose drive; downshifts that land in the red band over-rev the engine and upset the rear on entry, so brake a touch longer before the next downshift.`)); } }
   return out.length ? `<section><h2>Driving graphs <small>every clean lap: braking, apex speed, throttle and shifting, corner by corner</small></h2>${out.join("")}</section>` : "";
 }
+// ---------- data analysis: lap comparison, g-g per lap, ride frequencies, consistency, formula channels, gears ----------
+const GA={a:null, b:null};
+// one lap resampled every `step` metres: time, and any channels
+function lapSeries(run, l, step, keys){
+  const ch=run.ch, out={d:[], t:lapTimeAt(run,l,step)}; for (const k of keys) out[k]=[];
+  let k=0; for (let j=l.s+1;j<l.e;j++){ const d0=lapDist(run,j-1), d1=lapDist(run,j); if (!(d1>d0)) continue;
+    while (k*step<=d1){ if (k*step>=d0){ const u=(k*step-d0)/(d1-d0); out.d[k]=k*step; for (const key of keys){ const a=ch[key]; out[key][k]=a?a[j-1]+(a[j]-a[j-1])*u:NaN; } } k++; } }
+  return out; }
+const gaLaps = A => (A.laps||[]).filter(l=>l.full).sort((a,b)=>a.lap-b.lap);
+function gaPick(A){ const L=gaLaps(A), has=n=>L.find(l=>l.lap===n);
+  if (!has(GA.a)) GA.a=A.best.lap;
+  if (!has(GA.b) || GA.b===GA.a){ const r=A.rep.filter(l=>l!==A.best).sort((x,y)=>x.time-y.time); GA.b=(r[Math.floor(r.length/2)]||L.find(l=>l.lap!==GA.a)||A.best).lap; }
+  return [has(GA.a), has(GA.b)]; }
+// radix-2 FFT (in place, re / im)
+function fft(re, im){ const n=re.length; for (let i=1,j=0;i<n;i++){ let b=n>>1; for (;j&b;b>>=1) j^=b; j^=b; if (i<j){ [re[i],re[j]]=[re[j],re[i]]; [im[i],im[j]]=[im[j],im[i]]; } }
+  for (let len=2;len<=n;len<<=1){ const a=-2*Math.PI/len, wr=Math.cos(a), wi=Math.sin(a); for (let i=0;i<n;i+=len){ let cr=1, ci=0; for (let k=0;k<len/2;k++){ const ur=re[i+k], ui=im[i+k], vr=re[i+k+len/2]*cr-im[i+k+len/2]*ci, vi=re[i+k+len/2]*ci+im[i+k+len/2]*cr;
+    re[i+k]=ur+vr; im[i+k]=ui+vi; re[i+k+len/2]=ur-vr; im[i+k+len/2]=ui-vi; const t=cr*wr-ci*wi; ci=cr*wi+ci*wr; cr=t; } } } }
+// body natural frequency and damping ratio, measured: spectrum (Welch) of the heave / pitch motion on fast straights;
+// the peak between 1 and 8 Hz is the body on its springs, its width at half power gives the damping (ζ ≈ Δf / 2f)
+function rideModes(run, A){
+  const ch=run.ch, tick=run.tick||60; if (!ch.LFrideHeight || !ch.LRrideHeight) return null;
+  const N=tick>=50?256:128, ok=j=>ch.Speed[j]*3.6>150 && Math.abs(ch.LatAccel[j])<4 && ch.Brake[j]<0.02, segs=[]; let s=-1;
+  for (const l of A.rep) for (let j=l.s;j<l.e;j++){ if (ok(j)){ if (s<0) s=j; } else { if (s>=0 && j-s>=N) segs.push([s,j]); s=-1; } }
+  if (s>=0) s=-1;
+  const sig={F:j=>(ch.LFrideHeight[j]+ch.RFrideHeight[j])*500, R:j=>(ch.LRrideHeight[j]+ch.RRrideHeight[j])*500, P:j=>((ch.LRrideHeight[j]+ch.RRrideHeight[j])-(ch.LFrideHeight[j]+ch.RFrideHeight[j]))*500};
+  const out={}, hann=Array.from({length:N},(_,i)=>0.5-0.5*Math.cos(2*Math.PI*i/(N-1)));
+  for (const [k,f] of Object.entries(sig)){ const psd=new Float64Array(N/2); let m=0;
+    for (const [a,b] of segs) for (let i=a;i+N<=b;i+=N/2){ const re=new Float64Array(N), im=new Float64Array(N); let mu=0; for (let q=0;q<N;q++) mu+=f(i+q); mu/=N;
+      // remove the trend too (the car settling as speed builds)
+      let sx=0,sy=0,sxx=0,sxy=0; for (let q=0;q<N;q++){ const y=f(i+q)-mu; sx+=q; sy+=y; sxx+=q*q; sxy+=q*y; } const sl=(N*sxy-sx*sy)/(N*sxx-sx*sx);
+      for (let q=0;q<N;q++) re[q]=(f(i+q)-mu-sl*(q-(N-1)/2))*hann[q]; fft(re,im); for (let q=0;q<N/2;q++) psd[q]+=re[q]*re[q]+im[q]*im[q]; m++; }
+    if (m<3) continue; const df=tick/N, fr=q=>q*df; let pk=-1;
+    for (let q=1;q<N/2-1;q++){ const f0=fr(q); if (f0<1 || f0>8) continue; if (pk<0 || psd[q]>psd[pk]) pk=q; }
+    if (pk<0) continue; const half=psd[pk]/2; let q1=pk, q2=pk; while (q1>1 && psd[q1]>half) q1--; while (q2<N/2-2 && psd[q2]>half) q2++;
+    const lerp=(qa,qb)=>{ const ya=psd[qa], yb=psd[qb]; return fr(qa)+(half-ya)/((yb-ya)||1e-9)*(fr(qb)-fr(qa)); };
+    const f1=lerp(q1,q1+1), f2=lerp(q2-1,q2), fp=fr(pk-1)*psd[pk-1]+fr(pk)*psd[pk]+fr(pk+1)*psd[pk+1], fpk=fp/(psd[pk-1]+psd[pk]+psd[pk+1]);
+    out[k]={f:fpk, zeta:Math.max(0.05,(f2-f1)/(2*fpk)), windows:m, spec:Array.from(psd).map((v,q)=>[fr(q), v]).filter(p=>p[0]>=0.5&&p[0]<=12)}; }
+  return Object.keys(out).length ? out : null; }
+// a formula channel: names are channels (Speed, Throttle, LFrideHeight…) and Math functions; checked before it runs
+const GA_MATH=["abs","sqrt","min","max","pow","sin","cos","tan","atan","atan2","log","exp","round","floor","ceil","sign","hypot","PI"];
+function formulaCompile(run, expr){
+  const src=String(expr||"").trim(); if (!src) return {error:"empty"};
+  if (/[^A-Za-z0-9_+\-*/%().,<>=!?:&|\s]/.test(src)) return {error:"only channel names, numbers, + − * / ( ) and Math functions"};
+  const names=[...new Set(src.match(/[A-Za-z_][A-Za-z0-9_]*/g)||[])], chans=[];
+  for (const n of names){ if (GA_MATH.includes(n) || n==="g") continue; if (run.ch[n]) chans.push(n); else return {error:`unknown name: ${n}`}; }
+  let fn; try { fn=new Function(...chans, ...GA_MATH, "g", `"use strict"; return (${src});`); } catch(e){ return {error:"can't read it: "+e.message}; }
+  const M=GA_MATH.map(k=>Math[k]); return {chans, at:j=>{ const v=fn(...chans.map(c=>run.ch[c][j]), ...M, 9.81); return typeof v==="boolean"?+v:v; }}; }
+function graphsAnalysisHTML(run, A, S, g){
+  const ch=run.ch, out=[], {TL,marks,note}=g, laps=gaLaps(A); if (laps.length<1) return "";
+  const [LA,LB]=gaPick(A), step=5, lapOpt=sel=>laps.map(l=>`<option value="${l.lap}" ${l.lap===sel?"selected":""}>Lap ${l.lap} · ${fmtTime(l.time)}${l===A.best?" (best)":""}${A.rep.includes(l)?"":" (not clean)"}</option>`).join("");
+  // 1) lap comparison
+  { const keys=["Speed","Throttle","Brake","SteeringWheelAngle","Gear","RPM"].filter(k=>ch[k]), a=lapSeries(run,LA,step,keys), b=lapSeries(run,LB,step,keys);
+    const n=Math.min(a.d.length,b.d.length), D=[], sp=[[],[]], pd=[[],[]], st=[[],[]];
+    for (let k=0;k<n;k++){ const d=k*step; if (Number.isFinite(a.t[k])&&Number.isFinite(b.t[k])) D.push([d, b.t[k]-a.t[k]]);
+      sp[0].push([d,a.Speed[k]*3.6]); sp[1].push([d,b.Speed[k]*3.6]); if (ch.Throttle){ pd[0].push([d,a.Throttle[k]*100-(a.Brake[k]||0)*100]); pd[1].push([d,b.Throttle[k]*100-(b.Brake[k]||0)*100]); }
+      if (ch.SteeringWheelAngle){ st[0].push([d,a.SteeringWheelAngle[k]*180/Math.PI]); st[1].push([d,b.SteeringWheelAngle[k]*180/Math.PI]); } }
+    const secs=cornerSections(run,A), seg=secs.map((s,i)=>{ const x0=i?secs[i-1].at+60:0, x1=s.at+60, v=p=>{ const q=D.filter(z=>z[0]>=p); return q.length?q[0][1]:D.length?D[D.length-1][1]:0; }; return {n:i+1, dt:v(x1)-v(x0)}; });
+    const lost=seg.filter(x=>x.dt>0.03).sort((x,y)=>y.dt-x.dt).slice(0,4), won=seg.filter(x=>x.dt<-0.03).sort((x,y)=>x.dt-y.dt).slice(0,3);
+    const ys=D.map(p=>p[1]), dlo=Math.min(-0.1,...ys), dhi=Math.max(0.1,...ys), sAll=[...sp[0],...sp[1]].map(p=>p[1]).filter(Number.isFinite), stAll=[...st[0],...st[1]].map(p=>p[1]).filter(Number.isFinite);
+    const cA="#d6455f", cB="#4a8fd8";
+    out.push(`<h3 style="margin:14px 0 4px">Lap against lap</h3>
+     <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center;font-size:13px;margin-bottom:6px"><label class="muted"><span style="color:${cA}">■</span> Lap A <select id="gaA">${lapOpt(GA.a)}</select></label><label class="muted"><span style="color:${cB}">■</span> Lap B <select id="gaB">${lapOpt(GA.b)}</select></label>
+      <span>B is <b>${Math.abs(LB.time-LA.time).toFixed(3)} s ${LB.time>=LA.time?"slower":"faster"}</b>${lost.length?`; loses most at ${lost.map(x=>`T${x.n} (${x.dt.toFixed(2)} s)`).join(", ")}`:""}${won.length?`; gains at ${won.map(x=>`T${x.n} (${(-x.dt).toFixed(2)} s)`).join(", ")}`:""}.</span></div>`
+     + svgChart({title:"Time difference: B − A (rising = B losing time)", xr:[0,TL], yr:[Math.floor(dlo*20)/20, Math.ceil(dhi*20)/20], zero:true, xl:"metres", yl:"seconds", vlines:marks, h:190, series:[{pts:D, color:"#7b5cd6", width:2}]})
+     + svgChart({title:"Speed", xr:[0,TL], yr:[Math.floor(Math.min(...sAll)/10)*10, Math.ceil(Math.max(...sAll)/10)*10], xl:"metres", yl:"km/h", vlines:marks, h:200, series:[{pts:sp[0], color:cA, width:1.6, label:`A · lap ${LA.lap}`}, {pts:sp[1], color:cB, width:1.4, label:`B · lap ${LB.lap}`}]})
+     + (pd[0].length?svgChart({title:"Pedals: throttle up, brake down", xr:[0,TL], yr:[-105,105], zero:true, xl:"metres", yl:"%", vlines:marks, h:190, series:[{pts:pd[0], color:cA, width:1.3}, {pts:pd[1], color:cB, width:1.1}]}):"")
+     + (st[0].length?svgChart({title:"Steering", xr:[0,TL], yr:[Math.floor(pct(stAll,0.005)), Math.ceil(pct(stAll,0.995))], zero:true, xl:"metres", yl:"degrees", vlines:marks, h:170, series:[{pts:st[0], color:cA, width:1.3}, {pts:st[1], color:cB, width:1.1}]}):"")
+     + note(`Both laps lined up by distance. The purple line is the time B loses (rising) or gains (falling) against A along the lap, so read the speed, pedals and steering underneath it where it moves: braking earlier, a lower minimum speed, a later or softer throttle, extra steering corrections.`)); }
+  // 2) g-g per lap: the grip envelope each lap reached, against the most the car did on any lap
+  if (ch.LongAccel){ const G=9.81, NA=24, envOf=l=>{ const B=Array.from({length:NA},()=>[]); for (let j=l.s;j<l.e;j+=2){ if (ch.Speed[j]*3.6<60) continue; const x=ch.LatAccel[j]/G, y=ch.LongAccel[j]/G, r=Math.hypot(x,y); if (r<0.3) continue; B[Math.floor(((Math.atan2(y,x)+2*Math.PI)%(2*Math.PI))/(2*Math.PI)*NA)%NA].push(r); }
+      return B.map(v=>v.length>=6?pct(v,0.97):NaN); };
+    const E=laps.map(l=>({l, e:envOf(l)})), car=Array.from({length:NA},(_,i)=>Math.max(...E.map(x=>x.e[i]).filter(Number.isFinite),0));
+    const zone=(e,i0,i1)=>{ const v=[]; for (let i=i0;i<=i1;i++){ const k=(i+NA)%NA; if (Number.isFinite(e[k]) && car[k]>0) v.push(e[k]/car[k]); } return v.length?mean(v)*100:NaN; };
+    // sectors (angle 0 = pure right, 90° = accelerating, 270° = braking): braking, trail-braking (braking + turning), cornering, exit (turning + throttle)
+    const Z={brake:[17,19], trail:[[14,16],[20,22]], corner:[[23,1],[11,13]], exit:[[2,4],[8,10]]};
+    const sc=e=>({brake:zone(e,...Z.brake), trail:mean(Z.trail.map(r=>zone(e,...r)).filter(Number.isFinite)), corner:mean(Z.corner.map(r=>zone(e,r[0],r[1]<r[0]?r[1]+NA:r[1])).filter(Number.isFinite)), exit:mean(Z.exit.map(r=>zone(e,...r)).filter(Number.isFinite))});
+    const ring=e=>{ const p=e.map((r,i)=>Number.isFinite(r)?[r*Math.cos((i+0.5)/NA*2*Math.PI), r*Math.sin((i+0.5)/NA*2*Math.PI)]:null).filter(Boolean); return p.length?[...p,p[0]]:[]; };
+    const eA=E.find(x=>x.l===LA), eB=E.find(x=>x.l===LB), m=Math.ceil(Math.max(...car)*4)/4+0.25;
+    const rows=E.filter(x=>A.rep.includes(x.l)||x.l===LA||x.l===LB).map(x=>({l:x.l, s:sc(x.e)}));
+    const cell=v=>`<td style="color:${v>=97?"var(--ok,#2a9d55)":v<90?"var(--warn,#d99a2b)":"inherit"}">${fmt(v,0)}%</td>`;
+    out.push(`<h3 style="margin:14px 0 4px">Grip used, lap by lap (g-g)</h3>`+smallGrid([
+      svgChart({title:"g-g envelope: lap A, lap B and the car's best", w:420, h:400, xr:[-m,m], yr:[-m,m], zero:true, xl:"cornering g", yl:"braking − / accelerating + (g)", xticks:6,
+        series:[{pts:ring(car), color:"#9aa3b5", width:1.4, dash:"4 3", label:"best of all laps"}, ...(eA?[{pts:ring(eA.e), color:"#d6455f", width:2, label:`A · lap ${LA.lap}`}]:[]), ...(eB?[{pts:ring(eB.e), color:"#4a8fd8", width:1.8, label:`B · lap ${LB.lap}`}]:[])]}),
+      `<div class="tablewrap"><table style="font-size:12px"><tr><th>Lap</th><th>Time</th><th>Braking</th><th>Trail-braking</th><th>Cornering</th><th>Exit (turn + throttle)</th></tr>
+        ${rows.map(r=>`<tr${r.l===LA||r.l===LB?' style="font-weight:700"':""}><td>${r.l.lap}</td><td>${fmtTime(r.l.time)}</td>${cell(r.s.brake)}${cell(r.s.trail)}${cell(r.s.corner)}${cell(r.s.exit)}</tr>`).join("")}</table></div>`])
+      + note(`Each lap's envelope is the grip it reached in every direction (97th percentile per 15°, above 60 km/h); the table gives it as a share of the most the car did on any lap in this stint. Below 90% (gold) is grip left in that phase on that lap. Trail-braking and exit are the combined directions (braking or throttle while turning), where most drivers leave the most.`)); }
+  // 3) ride frequencies and damping, measured
+  { const R=(()=>{ try { return rideModes(run,A); } catch(e){ console.error("ride",e); return null; } })();
+    if (R){ const lab={F:"Front heave", R:"Rear heave", P:"Pitch"}, col={F:"#4a8fd8", R:"#e8803a", P:"#7b5cd6"};
+      const spec=Object.entries(R).map(([k,v])=>{ const mx=Math.max(...v.spec.map(p=>p[1]))||1; return {pts:v.spec.map(p=>[p[0], p[1]/mx]), color:col[k], width:1.8, label:lab[k]}; });
+      // from the springs too, where the setup gives rates (corner mass from the corner weights, tyre in series; spring taken as the wheel rate)
+      const KT=330, spr=ax=>{ const cs=ax==="F"?["leftfront","rightfront"]:["leftrear","rightrear"], ks=cs.map(c=>{ const e=SET.spring(run,c); return e?parseFloat(e.raw):NaN; }), cw=cs.map(c=>{ const e=findSet(run,(p,k)=>k==="cornerweight"&&p.includes(c)); return e?parseFloat(e.raw)*(/lbs?/i.test(e.raw)?4.448:1):NaN; });
+        if (!ks.every(v=>v>0) || !cw.every(v=>v>0)) return NaN; const k=mean(ks), kk=1/(1/k+1/KT)*1000, mS=mean(cw)/9.81-35; return mS>0?Math.sqrt(kk/mS)/(2*Math.PI):NaN; };
+      const sF=spr("F"), sR=spr("R"), zt=z=>z<0.2?"lightly damped: the body keeps bouncing after a bump":z<0.45?"in the usual range for a racing car's body":z<0.8?"well damped":"heavily damped: little bounce, but bumps go straight into the tyres";
+      out.push(`<h3 style="margin:14px 0 4px">Ride frequencies and damping, measured</h3>`+smallGrid([
+        svgChart({title:"How the body moves on fast straights (spectrum)", w:460, h:240, xr:[0.5,12], yr:[0,1.05], xl:"Hz", yl:"share of motion (peak = 1)", xticks:12, series:spec}),
+        `<div class="tablewrap"><table style="font-size:12px"><tr><th>Mode</th><th>Frequency</th><th>Damping ratio ζ</th><th></th></tr>
+          ${Object.entries(R).map(([k,v])=>`<tr><td>${lab[k]}</td><td><b>${v.f.toFixed(2)} Hz</b></td><td>${v.zeta.toFixed(2)}</td><td style="font-size:11px">${zt(v.zeta)}</td></tr>`).join("")}
+          ${Number.isFinite(sF)||Number.isFinite(sR)?`<tr><td class="muted">From the springs</td><td colspan="3" class="muted">front ${fmt(sF,2)} Hz, rear ${fmt(sR,2)} Hz (spring rate as wheel rate, tyre in series)</td></tr>`:""}</table></div>`])
+        + note(`From ${Math.max(...Object.values(R).map(v=>v.windows))} four-second windows of flat-out straight-line running: the strongest movement between 1 and 8 Hz is the body bouncing on its springs (the natural frequency), and how wide that peak is gives the damping ratio (narrow = little damping). ${R.F&&R.R?`The rear is ${R.R.f>R.F.f?"stiffer":"softer"} than the front in frequency (${R.R.f.toFixed(2)} vs ${R.F.f.toFixed(2)} Hz): ${R.R.f>R.F.f?"the usual choice, so the rear catches up with the front over a bump and the car pitches less":"unusual; the car will pitch more over bumps"}.`:""} GT cars usually run about 2–3.5 Hz, prototypes 3.5–6 Hz. Aero load and bump rubbers make the real stiffness higher than the springs alone.`)); } }
+  // 4) consistency scorecard
+  { const L=A.rep.slice().sort((a,b)=>a.lap-b.lap), sd=v=>{ v=v.filter(Number.isFinite); if (v.length<2) return NaN; const m=mean(v); return Math.sqrt(v.reduce((a,b)=>a+(b-m)**2,0)/(v.length-1)); };
+    if (L.length>=3){ const secs=cornerSections(run,A), per=secs.map(s=>L.map(l=>cornerOnLap(run,l,s)).filter(Boolean));
+      const bSD=median(per.map(P=>sd(P.map(c=>c.brk))).filter(Number.isFinite)), vSD=median(per.map(P=>sd(P.map(c=>c.vmin))).filter(Number.isFinite)), pSD=median(per.map(P=>sd(P.map(c=>c.pick))).filter(Number.isFinite));
+      // steering corrections: the wheel changing direction (rate crossing zero with some intent) while cornering, per lap
+      const corr=l=>{ if (!ch.SteeringWheelAngle) return NaN; let n=0, dir=0, ext=NaN, mx=-1e9, mn=1e9, turns=0; const k=Math.max(1,Math.round(run.tick/10)), TH=5*Math.PI/180;
+        const end=()=>{ n+=Math.max(0,turns-1); dir=0; ext=NaN; mx=-1e9; mn=1e9; turns=0; };
+        for (let j=l.s+k;j<l.e;j+=k){ if (Math.abs(ch.LatAccel[j])<4){ if (mx>-1e9) end(); continue; } let v=0; for (let q=j-k+1;q<=j;q++) v+=ch.SteeringWheelAngle[q]; v/=k;
+          if (dir===0){ mx=Math.max(mx,v); mn=Math.min(mn,v); if (v>mn+TH){ dir=1; ext=v; } else if (v<mx-TH){ dir=-1; ext=v; } continue; }
+          if (dir>0){ if (v>ext) ext=v; else if (v<ext-TH){ turns++; dir=-1; ext=v; } } else { if (v<ext) ext=v; else if (v>ext+TH){ turns++; dir=1; ext=v; } } }
+        if (mx>-1e9) end(); return n; };
+      const C=L.map(l=>({l, n:corr(l)})), times=L.map(l=>l.time);
+      const best=A.best.time, avg=mean(times), w=(v,a,b)=>!Number.isFinite(v)?"":v<=a?' style="color:var(--ok,#2a9d55)"':v>=b?' style="color:var(--warn,#d99a2b)"':"";
+      out.push(`<h3 style="margin:14px 0 4px">Consistency</h3><div class="tablewrap"><table style="font-size:12px"><tr><th>Measure</th><th>This stint</th><th>What it means</th></tr>
+        <tr><td>Lap time spread</td><td${w(sd(times),0.25,0.6)}><b>±${fmt(sd(times),2)} s</b></td><td>${L.length} clean laps; average ${fmtTime(avg)} is ${(avg-best).toFixed(2)} s off your best</td></tr>
+        <tr><td>Brake point spread</td><td${w(bSD,4,10)}><b>±${fmt(bSD,1)} m</b></td><td>typical corner (median over ${secs.length})</td></tr>
+        <tr><td>Apex speed spread</td><td${w(vSD,1.5,3.5)}><b>±${fmt(vSD,1)} km/h</b></td><td>typical corner</td></tr>
+        <tr><td>Throttle pick-up spread</td><td${w(pSD,5,12)}><b>±${fmt(pSD,1)} m</b></td><td>where you first go back to the throttle after the apex</td></tr>
+        <tr><td>Steering corrections</td><td><b>${fmt(median(C.map(x=>x.n)),0)} a lap</b></td><td>the wheel swinging back by 5° or more while cornering, beyond steering in and out (fewest ${Math.min(...C.map(x=>x.n))}, most ${Math.max(...C.map(x=>x.n))}); chicanes and esses add some on every lap, so compare laps and stints at the same track rather than the number itself; fewer usually means a car that's settled and a driver who's committed</td></tr></table></div>`
+        + svgChart({title:"Steering corrections and lap time, lap by lap", xr:[L[0].lap-0.5, L[L.length-1].lap+0.5], yr:[0, Math.max(5,...C.map(x=>x.n))+2], xl:"lap", yl:"corrections", xticks:Math.min(12,L.length), h:200,
+            series:[{type:"dots", pts:C.map(x=>[x.l.lap,x.n]), color:"#7b5cd6", op:0.9, r:3.4}]})
+        + note(`Spreads are one standard deviation over your clean laps: about two thirds of laps sit inside ±. Green is tight, gold is where practice pays. The per-corner detail is in the Driving graphs below.`)); } }
+  // 5) formula channels
+  { const F=PREFS.get("formulas", ["Speed*3.6", "(LFrideHeight+RFrideHeight)*500 - (LRrideHeight+RRrideHeight)*500", "hypot(LatAccel, LongAccel)/g"]);
+    const cards=F.map((ex,i)=>{ const c=formulaCompile(run, ex); if (c.error) return `<div class="muted" style="font-size:12px">${esc(ex)}: <span class="warn">${esc(c.error)}</span></div>`;
+      const ser=[[LA,"#d6455f"],[LB,"#4a8fd8"]].map(([l,colr])=>{ const p=[]; for (let j=l.s;j<l.e;j+=Math.max(1,Math.round(run.tick/20))){ const v=c.at(j); if (Number.isFinite(v)) p.push([lapDist(run,j), v]); } return {pts:p, color:colr, width:1.4}; });
+      const all=ser.flatMap(s=>s.pts.map(p=>p[1])); if (!all.length) return `<div class="muted" style="font-size:12px">${esc(ex)}: no values</div>`;
+      const lo=pct(all,0.005), hi=pct(all,0.995), pad=(hi-lo)*0.08||1, st=s=>{ const v=s.pts.map(p=>p[1]); return `min ${fmt(Math.min(...v),2)} · mean ${fmt(mean(v),2)} · max ${fmt(Math.max(...v),2)}`; };
+      return svgChart({title:ex.length>70?ex.slice(0,68)+"…":ex, xr:[0,TL], yr:[lo-pad, hi+pad], zero:true, xl:"metres", yl:"", vlines:marks, h:170, series:[Object.assign(ser[0],{label:`A: ${st(ser[0])}`}), Object.assign(ser[1],{label:`B: ${st(ser[1])}`})]}); });
+    const names=Object.keys(ch).filter(k=>ch[k] && ch[k].length).sort();
+    out.push(`<h3 style="margin:14px 0 4px">Formula channels</h3>
+      <p style="font-size:12px;margin:0 0 4px">One formula per line, using any channel below and ${GA_MATH.filter(x=>x!=="PI").join(", ")}, PI and g (9.81). Drawn for laps A and B. Examples: <code>Speed*3.6</code>, <code>LFtempM - LFtempL</code>, <code>Brake &gt; 0.05 &amp;&amp; Throttle &gt; 0.05</code> (overlap of the pedals).</p>
+      <textarea id="gaF" rows="${Math.max(3,F.length+1)}" style="width:100%;font-family:ui-monospace,Consolas,monospace;font-size:12px">${esc(F.join("\n"))}</textarea>
+      <div class="row" style="gap:8px;margin:4px 0 8px"><button id="gaFgo" style="padding:2px 12px">Draw</button><span class="muted" style="font-size:11px">Channels in this recording: ${names.map(esc).join(", ")}</span></div>${cards.join("")}`); }
+  // 6) gears and engine speed
+  if (ch.Gear && ch.RPM){ const di=run.info.DriverInfo||{}, red=parseFloat(di.DriverCarRedLine), L=A.rep, tg={}, rpmH={}, vmx={}; let n=0, lim=0;
+    for (const l of L) for (let j=l.s;j<l.e;j++){ const gr=ch.Gear[j]; if (gr<1) continue; n++; tg[gr]=(tg[gr]||0)+1; vmx[gr]=Math.max(vmx[gr]||0, ch.Speed[j]*3.6); const b=Math.floor(ch.RPM[j]/250)*250; (rpmH[gr]=rpmH[gr]||{})[b]=(rpmH[gr][b]||0)+1; if (Number.isFinite(red) && ch.RPM[j]>red-100) lim++; }
+    const gears=Object.keys(tg).map(Number).sort((a,b)=>a-b);
+    if (gears.length){ const words=["first","second","third","fourth","fifth","sixth","seventh","eighth"], gmax=gr=>{ const e=findSet(run,(p,k)=>k===("speedin"+words[gr-1])); if (!e) return NaN; const v=parseFloat(e.raw); return /mph/i.test(e.raw)?v*1.609:v; };
+      const lapT=mean(L.map(l=>l.time)), top=gears[gears.length-1], topMax=gmax(top), use=vmx[top]/topMax;
+      const cols=["#4a8fd8","#2a9d55","#d99a2b","#e8803a","#d6455f","#7b5cd6","#1f5fb0","#9aa3b5"], allB=[...new Set(gears.flatMap(gr=>Object.keys(rpmH[gr]).map(Number)))].sort((a,b)=>a-b);
+      const advice = !Number.isFinite(topMax) ? "" : use>=0.985 ? `<b>Top gear is short here:</b> you reach ${fmt(vmx[top],0)} km/h, ${fmt(use*100,0)}% of what ${words[top-1]} gear can do (${fmt(topMax,0)} km/h at the limiter), ${lim?`and you sit on the limiter about ${(lim/n*lapT).toFixed(1)} s a lap`:"right at the top"}. A longer top gear (or gear stack) would stop that and lower the RPM on the straight.`
+        : use<0.9 ? `<b>Top gear is long here:</b> you only reach ${fmt(vmx[top],0)} km/h, ${fmt(use*100,0)}% of ${words[top-1]} gear's ${fmt(topMax,0)} km/h. A shorter gear stack would accelerate harder out of the corners if the rules allow it.` : `Top gear fits the track: ${fmt(use*100,0)}% of ${words[top-1]} gear's top speed used at the end of the longest straight.`;
+      out.push(`<h3 style="margin:14px 0 4px">Gears and engine speed</h3>`+smallGrid([
+        `<div class="tablewrap"><table style="font-size:12px"><tr><th>Gear</th><th>Time</th><th>Per lap</th><th>Top speed in it</th><th>Gear's top (garage)</th></tr>${gears.map(gr=>`<tr><td>${gr}</td><td>${(tg[gr]/n*100).toFixed(1)}%</td><td>${(tg[gr]/n*lapT).toFixed(1)} s</td><td>${fmt(vmx[gr],0)} km/h</td><td>${fmt(gmax(gr),0)} km/h</td></tr>`).join("")}</table></div>`,
+        svgChart({title:"Engine speed: time at each RPM, by gear", w:460, h:240, xr:[allB[0], allB[allB.length-1]+250], yr:[0, Math.ceil(Math.max(...gears.flatMap(gr=>Object.values(rpmH[gr])))/n*100*1.1*10)/10], xl:"RPM", yl:"% of time", xticks:6,
+          bands:Number.isFinite(red)?[{y0:-1, y1:999, color:"#d6455f", op:0}]:[], vlines:Number.isFinite(red)?[{x:red}]:[],
+          series:gears.map((gr,i)=>({pts:allB.map(b=>[b+125, ((rpmH[gr][b]||0)/n*100)]), color:cols[i%cols.length], width:1.6, label:String(gr)}))})])
+      + `<p style="font-size:13px;margin:6px 0 0">${advice}</p>`
+      + note(`Clean laps only. "Gear's top" is the speed the garage shows for each gear at the shift RPM. ${Number.isFinite(red)?`The dashed line is the limiter (${Math.round(red)} RPM); time on it: ${(lim/n*lapT).toFixed(1)} s a lap.`:""} The shift points themselves are in the Driving graphs below.`)); } }
+  return `<section><h2>Data analysis <small>lap against lap, grip per lap, ride frequencies, consistency, your own formulas, gears</small></h2>${out.join("")}</section>`; }
+function wireAnalysis(){
+  const a=$("#gaA"), b=$("#gaB"); if (a) a.onchange=()=>{ GA.a=+a.value; rerender(); }; if (b) b.onchange=()=>{ GA.b=+b.value; rerender(); };
+  const go=$("#gaFgo"), t=$("#gaF"); if (go && t) go.onclick=()=>{ PREFS.set("formulas", t.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(0,12)); rerender(); }; }
 // ---- endurance: pace over the stint (fuel vs tyres), fuel against coasting, tyres settling ----
 function graphsEnduHTML(run, A, S, g){
   const ch=run.ch, out=[], {note}=g, laps=(A.laps||[]).filter(l=>l.full && l.valid).sort((a,b)=>a.lap-b.lap);
@@ -3501,6 +3655,7 @@ function render(){
   if (view==="dampers"){ try { drawRoll(run,A); } catch(e){ console.error("roll", e); } for (const c of Object.keys(A.damp||{})) drawHist($("#dh"+c), A.damp[c].hist); }
   wireSugInputs(run); wireRace(run); wireFfb(); wireTabs(); if (view==="learn") wireLearn(run);
   if (view==="tyres"){ wireTyreCsv(run, A); wireNightPlan(); }
+  if (view==="graphs") wireAnalysis();
   document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>{ view=b.dataset.goto; render(); window.scrollTo(0,0); });
   document.querySelectorAll("[data-rot]").forEach(b=>b.onclick=()=>{ ROT_SEL=b.dataset.rot; const y=window.scrollY; render(); window.scrollTo(0,y); });
 }
