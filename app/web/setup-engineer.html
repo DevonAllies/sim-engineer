@@ -3049,17 +3049,74 @@ function tunSolve(s){ const R=TUN.res, D=TUN.data; let fA=s.sF-5, rA=s.sR-5, C={
     drag, dragLo:(Dg.lo||NaN)*ms*ms, dragHi:(Dg.hi||NaN)*ms*ms, K, ld: drag>0?df/drag:NaN, kw:drag*ms/1000, bottom:fA<=1||rA<=1}; }
 function tunTop(s){ // top speed with unlimited straight: your measured power at the wheels = K·v³ (a real straight ends sooner)
   const D=TUN.data; if (!TUN.res.drag || !(D.power>0)) return NaN; const K=tunSolve(Object.assign({},s,{v:250})).K; return K>0 ? Math.cbrt(D.power/K)*3.6 : NaN; }
+// wind tunnel for trim-calculator cars (P217): iRacing's own Aero Calculator points, fitted against front / rear ride height at speed
+// for one wing / gurney / dive-plane setting. A map of downforce trim over the ride heights, with your car's measured heights on it.
+const TTUN={cfg:null, F:null, R:null};
+function trimTunnelHTML(car){
+  const M=aeroTrimLoad(car), byCfg={}; for (const p of M.pts) (byCfg[trimCfg(p)]=byCfg[trimCfg(p)]||[]).push(p);
+  const last=Object.values(LEARN||{}).filter(r=>r.car===car).sort((a,b)=>b.date-a.date)[0], la=last&&last.aero||{};
+  const cfgs=Object.keys(byCfg).sort((a,b)=>byCfg[b].length-byCfg[a].length);
+  if (!cfgs.length) return `<p>No Aero Calculator points for this car yet. With the app open, change <b>Front / Rear RH at Speed</b> in the garage's Aero Calculator: each value you type is recorded with the downforce, drag and balance trim iRacing gives for it.</p>`;
+  // start on the wing setting your car last ran (the map is for that); the others are a click away
+  if (!TTUN.cfg || !byCfg[TTUN.cfg]) TTUN.cfg=cfgs.find(c=>Number.isFinite(la.w) && +c.split("|")[0]===la.w) || cfgs[0];
+  const cfgName=c=>{ const [W,g,dg,dp,pkg]=c.split("|"); return `wing ${W}°, wing gurney ${g||"–"}, deck gurney ${dg||"–"}, dive planes ${dp}${pkg?`, ${pkg}`:""}`; };
+  const T=aeroTrimFit(car, TTUN.cfg), pts=byCfg[TTUN.cfg];
+  const sel=`<label class="muted" style="font-size:13px">Aero setting <select id="ttcfg">${cfgs.map(c=>`<option value="${esc(c)}" ${c===TTUN.cfg?"selected":""}>${esc(cfgName(c))} (${byCfg[c].length} point${byCfg[c].length>1?"s":""})</option>`).join("")}</select></label>`;
+  const table=`<div class="tablewrap" style="margin-top:8px"><table style="font-size:12px"><tr><th>Front RH at speed</th><th>Rear RH at speed</th><th>Downforce trim</th><th>Drag trim</th><th>Balance trim</th><th>L/D</th></tr>
+    ${pts.slice().sort((a,b)=>a.F-b.F||a.R-b.R).map(p=>`<tr><td>${p.F} mm</td><td>${p.R} mm</td><td>${fmt(p.DF,1)}</td><td>${fmt(p.DR,1)}</td><td>${fmt(p.BAL,2)}%</td><td>${fmt(p.LD,3)}</td></tr>`).join("")}</table></div>`;
+  const how=`<p class="muted" style="font-size:12px;margin-top:8px">Why not measured like the other cars: they get downforce from how far the springs compress at speed × the spring rate. The P217's front springs are torsion bars (only a diameter in the setup) and both ends have heave / third springs set as Medium etc., so there's no rate to multiply by. iRacing's Aero Calculator is the car's own aero map instead: every value you type in the garage with the app open is a point here (higher downforce trim = more downforce). Points in a straight line can't be fitted: vary front and rear separately.</p>`;
+  if (!T.at) return `${sel}<p style="margin:8px 0 0">${pts.length} point${pts.length>1?"s":""} at this setting: <b>3 or more needed</b> (front and rear not all moved together) to draw the map. In the garage with the app open, type a few Front / Rear RH at Speed pairs into the Aero Calculator, for example ${[[8,10],[12,10],[8,20],[14,24]].map(([a,b])=>`${a} / ${b}`).join(", ")} mm.</p>${table}${how}`;
+  const fA=Number.isFinite(la.fA)?la.fA:NaN, rA=Number.isFinite(la.rA)?la.rA:NaN;
+  const F0=Math.max(0,Math.floor(Math.min(T.rangeF[0], Number.isFinite(fA)?fA:99)-3)), F1=Math.ceil(Math.max(T.rangeF[1], Number.isFinite(fA)?fA:0)+3);
+  const R0=Math.max(0,Math.floor(Math.min(T.rangeR[0], Number.isFinite(rA)?rA:99)-5)), R1=Math.ceil(Math.max(T.rangeR[1], Number.isFinite(rA)?rA:0)+5);
+  if (TTUN.F===null || TTUN.F<F0 || TTUN.F>F1) TTUN.F=Number.isFinite(fA)?Math.round(fA*2)/2:Math.round((F0+F1)/2);
+  if (TTUN.R===null || TTUN.R<R0 || TTUN.R>R1) TTUN.R=Number.isFinite(rA)?Math.round(rA*2)/2:Math.round((R0+R1)/2);
+  // heat map: downforce trim over front × rear ride height at speed
+  const nx=24, ny=20, W=520, H=320, pl=46, pb=34, pr=10, pt=10, cw=(W-pl-pr)/nx, chh=(H-pt-pb)/ny, grid=[];
+  for (let i=0;i<nx;i++) for (let j=0;j<ny;j++){ const F=F0+(i+0.5)*(F1-F0)/nx, R=R0+(j+0.5)*(R1-R0)/ny; grid.push({i,j,F,R,v:T.at(F,R).DF}); }
+  const vs=grid.map(g=>g.v), lo=Math.min(...vs), hi=Math.max(...vs), col=v=>{ const t=(v-lo)/((hi-lo)||1); return `hsl(${215-150*t},70%,${30+22*t}%)`; };
+  const X=F=>pl+(F-F0)/(F1-F0)*(W-pl-pr), Y=R=>H-pb-(R-R0)/(R1-R0)*(H-pt-pb), inR=(F,R)=>F>=T.rangeF[0]-1&&F<=T.rangeF[1]+1&&R>=T.rangeR[0]-1&&R<=T.rangeR[1]+1;
+  const svg=`<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px;display:block">
+    ${grid.map(g=>`<rect x="${(pl+g.i*cw).toFixed(1)}" y="${(H-pb-(g.j+1)*chh).toFixed(1)}" width="${(cw+0.6).toFixed(1)}" height="${(chh+0.6).toFixed(1)}" fill="${col(g.v)}" opacity="${inR(g.F,g.R)?1:0.45}"/>`).join("")}
+    ${pts.map(p=>`<circle cx="${X(p.F).toFixed(1)}" cy="${Y(p.R).toFixed(1)}" r="3.5" fill="#fff" stroke="#000"><title>${p.F} / ${p.R} mm: DF ${p.DF}, balance ${p.BAL}%</title></circle>`).join("")}
+    ${Number.isFinite(fA)&&Number.isFinite(rA)?`<g><circle cx="${X(fA).toFixed(1)}" cy="${Y(rA).toFixed(1)}" r="6" fill="none" stroke="#2a9d55" stroke-width="2.5"/><text x="${(X(fA)+9).toFixed(1)}" y="${(Y(rA)+4).toFixed(1)}" font-size="11" fill="#fff" font-weight="700">your car</text></g>`:""}
+    <g id="ttmark"><line x1="${X(TTUN.F)}" x2="${X(TTUN.F)}" y1="${pt}" y2="${H-pb}" stroke="#fff" stroke-dasharray="3 3" opacity=".7"/><line x1="${pl}" x2="${W-pr}" y1="${Y(TTUN.R)}" y2="${Y(TTUN.R)}" stroke="#fff" stroke-dasharray="3 3" opacity=".7"/></g>
+    <text x="${(W+pl)/2}" y="${H-6}" font-size="11" fill="#aaa" text-anchor="middle">front ride height at speed (mm) ${F0} → ${F1}</text>
+    <text x="12" y="${(H-pb)/2}" font-size="11" fill="#aaa" text-anchor="middle" transform="rotate(-90 12 ${(H-pb)/2})">rear at speed (mm) ${R0} → ${R1}</text></svg>`;
+  const sl=(id,lab,min,max,val)=>`<label style="display:block;font-size:12px">${lab} <b id="${id}v">${val}</b> mm<br><input type="range" id="${id}" min="${min}" max="${max}" step="0.5" value="${val}" style="width:100%"></label>`;
+  return `${sel}
+   <div style="display:grid;grid-template-columns:minmax(0,3fr) minmax(220px,1fr);gap:14px;align-items:start;margin-top:8px">
+    <div>${svg}<p class="muted" style="font-size:11px;margin:4px 0 0">Colour: iRacing's downforce trim (yellow-green = most, blue = least). White dots: your calculator points; faded outside them (the fit only knows their range). Green ring: what your car ran at speed${last?` (${esc(last.trackName||"")}, ${new Date(last.date).toLocaleDateString([], {day:"2-digit",month:"short"})})`:""}.</p></div>
+    <div>${sl("ttF","Front RH at speed",F0,F1,TTUN.F)}${sl("ttR","Rear RH at speed",R0,R1,TTUN.R)}<div id="ttout" style="margin-top:8px"></div></div></div>
+   <p style="font-size:12px;margin:10px 0 0">${T.n} points, ${T.quad?"curved fit (6+ points)":"flat fit (3–5 points: a plane; 6+ give a curved one)"}.</p>${table}${how}`; }
+function wireTrimTunnel(){
+  const c=$("#ttcfg"); if (c) c.onchange=()=>{ TTUN.cfg=c.value; TTUN.F=TTUN.R=null; renderTunnel(); };
+  const T=aeroTrimFit(TUN.car, TTUN.cfg); if (!T.at) return;
+  const last=Object.values(LEARN||{}).filter(r=>r.car===TUN.car).sort((a,b)=>b.date-a.date)[0], la=last&&last.aero||{};
+  const out=()=>{ const v=T.at(TTUN.F,TTUN.R), b=Number.isFinite(la.fA)?T.at(la.fA,la.rA):null, d=(x,y,k)=>b&&Number.isFinite(x)&&Number.isFinite(y)?` <span class="muted">(${x-y>=0?"+":""}${(x-y).toFixed(k)} vs your car)</span>`:"";
+    const ext=TTUN.F<T.rangeF[0]-1||TTUN.F>T.rangeF[1]+1||TTUN.R<T.rangeR[0]-1||TTUN.R>T.rangeR[1]+1;
+    $("#ttout").innerHTML=`<div class="stat"><div class="k">Downforce trim</div><div class="v sm">${fmt(v.DF,1)}</div><div class="s">${d(v.DF,b&&b.DF,1)}</div></div>
+      <div class="stat" style="margin-top:6px"><div class="k">Drag trim</div><div class="v sm">${fmt(v.DR,1)}</div><div class="s">${d(v.DR,b&&b.DR,1)}</div></div>
+      <div class="stat" style="margin-top:6px"><div class="k">Balance trim</div><div class="v sm">${fmt(v.BAL,2)}%</div><div class="s">${d(v.BAL,b&&b.BAL,2)}</div></div>
+      ${ext?`<p class="warn" style="font-size:11px;margin:6px 0 0">Outside your calculator points: the fit is guessing here.</p>`:""}`;
+    const g=$("#ttmark"); if (g){ const svg=g.closest("svg"), vb=svg.viewBox.baseVal; } };
+  for (const [id,k] of [["ttF","F"],["ttR","R"]]){ const e=$("#"+id); if (e) e.oninput=()=>{ TTUN[k]=parseFloat(e.value); $("#"+id+"v").textContent=e.value; out(); }; e && (e.onchange=()=>renderTunnel()); }
+  out(); }
 function renderTunnel(){
   const box=$("#tunnelbox"); if (!box) return;
   if (!LEARN){ box.innerHTML=`<h2>Wind tunnel</h2><p class="muted">Loading your history…</p>`; return; }
   const cars={}; for (const r of Object.values(LEARN)) if (r.aero && Number.isFinite(r.aero.df)) cars[r.car]=cars[r.car]||{name:r.carName||r.car, n:0}, cars[r.car].n++;
+  // trim-calculator cars (P217): their springs aren't rates (torsion bars, heave springs), so downforce can't be measured from the squash;
+  // their wind tunnel runs on iRacing's own Aero Calculator points instead
+  for (const [car,P] of Object.entries(PROFILES)) if (P.aeroTrim){ const st=Object.values(LEARN).filter(r=>r.car===car), np=aeroTrimLoad(car).pts.length; if (st.length||np) cars[car]={name:(st[0]&&st[0].carName)||P.name||car, n:st.length, trim:np}; }
   if (!TUN.car || !cars[TUN.car]) TUN.car=(runs[current]&&cars[runs[current].carPath]) ? runs[current].carPath : (Object.entries(cars).sort((a,b)=>b[1].n-a[1].n)[0]||[])[0];
   const head=`<h2>Wind tunnel <small>your car's aero, learned from your own stints: downforce, balance and drag at any speed, ride height and wing</small></h2>
-   <div class="row" style="align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"><label class="muted">Car <select id="tuncar">${Object.entries(cars).sort((a,b)=>b[1].n-a[1].n).map(([k,v])=>`<option value="${esc(k)}" ${k===TUN.car?"selected":""}>${esc(v.name)} (${v.n} stints with downforce)</option>`).join("")}</select></label>
+   <div class="row" style="align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"><label class="muted">Car <select id="tuncar">${Object.entries(cars).sort((a,b)=>b[1].n-a[1].n).map(([k,v])=>`<option value="${esc(k)}" ${k===TUN.car?"selected":""}>${esc(v.name)} (${v.trim!==undefined?`${v.trim} aero calculator points`:`${v.n} stints with downforce`})</option>`).join("")}</select></label>
    <button id="tunrun" ${TUN.busy?"disabled":""}>${TUN.res?"Run the models again":"Run the models"}</button>
    <button class="ghost" id="tunstop" style="${TUN.busy?"":"display:none"}">Stop</button>
    ${TUN.res?`<button class="ghost" id="tunpause">${TUN.paused?"▶ Animate the airflow":"⏸ Still picture"}</button>`:""} <span class="muted" id="tunmsg" style="font-size:12px">${TUN.res?`Fitted in ${(TUN.ms/1000).toFixed(1)} s on your CPU (background worker: 1500 resamples per model + leave-one-out checks).`:"Fits the models in the background (a few seconds, on your CPU). Not while you drive."}</span></div>`;
   if (!TUN.car){ box.innerHTML=head+`<p class="muted">No stints with measured downforce yet: drive a few laps and come back.</p>`; return; }
+  if (cars[TUN.car].trim!==undefined){ box.innerHTML=head.replace(/<button id="tunrun"[\s\S]*?<\/span><\/div>/, "</div>")+trimTunnelHTML(TUN.car); wireTunnel(); wireTrimTunnel(); return; }
   if (!TUN.res || TUN.res.car!==TUN.car){ if (TUN.res && TUN.res.car!==TUN.car) TUN.res=null;
     const D=tunnelData(TUN.car);
     box.innerHTML=head+`<p>Data for the ${esc(cars[TUN.car].name)}: <b>${D.df.length}</b> stints with downforce, <b>${D.bal.length}</b> balance points (${D.balSrc}), <b>${D.drag.length}</b> stints with drag${D.drag.length<4?` <span class="muted">(drag fills in as the app re-reads your recordings, and from every new stint)</span>`:""}, from ${D.tracks} track${D.tracks===1?"":"s"}.</p>
