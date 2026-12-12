@@ -3617,7 +3617,8 @@ function render(){
     programme: () => safe(()=>{ PROG_RUN=progRun(run); return (PROG_RUN!==run?`<p class="muted" style="margin:0 0 8px;font-size:13px">Showing the car you're live in: <b>${esc(PROG_RUN.carName)}</b> at <b>${esc(((PROG_RUN.info.WeekendInfo||{}).TrackDisplayName)||"")}</b>, from its garage setup.</p>`:"") + testProgHTML(PROG_RUN); },"testProg"),
     learn: () => learnHTML(run) + safe(()=>setupModelHTML(run),"setupModel") + safe(()=>testNextHTML(run, A),"testNext"),
     dampers: () => (()=>{ try { return rollHTML(run, A); } catch(e){ console.error("roll", e); return ""; } })() + (Object.keys(A.damp||{}).length?`<section><h2>Dampers <small>shock speed histograms, all laps used · right = compression (bump), left = extension (rebound)</small></h2>
-   <div class="dampgrid">${["LF","RF","LR","RR"].filter(c=>A.damp[c]).map(c=>`<div><b>${c}</b><canvas id="dh${c}"></canvas></div>`).join("")}</div>
+   ${(()=>{ const R=dampRef(run); return `<p class="muted" style="font-size:12px;margin:0 0 6px" data-keep>All four on the same scale, as a share of the time in each 10 mm/s. Dashed lines: the ±40 mm/s split between low speed (body movement) and high speed (bumps, kerbs). ${R?`Black line: <b>${esc(R.label)}</b> in the same car, for comparison.`:`Open or drive another stint in this car to see it drawn over this one.`}</p>`; })()}
+   <div class="dampgrid">${["LF","RF","LR","RR"].filter(c=>A.damp[c]).map(c=>`<div><b>${c}</b> <span class="muted" style="font-size:11px">spread ±${fmt(A.damp[c].sd,0)} mm/s${(()=>{ const R=dampRef(run); return R&&Number.isFinite(R.sd[c])?` (other stint ±${fmt(R.sd[c],0)})`:""; })()}</span><canvas id="dh${c}"></canvas></div>`).join("")}</div>
    <div class="tablewrap" style="margin-top:10px"><table><tr><th></th><th>Low-speed bump</th><th>Low-speed rebound</th><th>High-speed bump</th><th>High-speed rebound</th><th>95% bump / rebound speed</th><th>Peak (99%)</th></tr>
    ${["LF","RF","LR","RR"].filter(c=>A.damp[c]).map(c=>{const d=A.damp[c]; return `<tr><td>${c}</td><td>${fmt(d.lsB*100,0)}%</td><td>${fmt(d.lsR*100,0)}%</td><td>${fmt(d.hsB*100,0)}%</td><td>${fmt(d.hsR*100,0)}%</td><td>${fmt(d.p95B,0)} / ${fmt(d.p95R,0)} mm/s (${fmt(d.p95B/d.p95R,2)})</td><td>${fmt(d.p99,0)} mm/s</td></tr>`;}).join("")}</table></div>
    <p class="muted" style="font-size:12px">Low speed (under 40 mm/s) is body movement from steering, braking and throttle. High speed is bumps and kerbs. A roughly symmetric histogram (bump/rebound ratio about 0.9–1.4) means compression and rebound are in balance.</p>
@@ -3652,7 +3653,7 @@ function render(){
   if (view==="aero" || view==="dampers"){ const ob=$("#openFull"); if (ob) ob.onclick=()=>{ current=+ob.dataset.i; LIVE.follow=false; render(); }; }
   if (view==="aero" && A.rh){ drawRH(run,A,S); try { drawRake(run,A,S); } catch(e){ console.error("rake",e); } { const rs=$("#rakeCmpSel"); if (rs) rs.onchange=()=>{ RAKE_CMP=rs.value||null; render(); }; } try { drawWinMap(run,A); } catch(e){ console.error("winmap",e); } try { wirePlat(run,A,S); } catch(e){ console.error("plat",e); } { const sel=$("#aeroCmpSel"); if (sel) sel.onchange=()=>{ AERO_CMP=sel.value; render(); }; } try { wireRHC(run,A,S); } catch(e){ console.error("rhc",e); } }
   if (view==="laps") drawTrace(run,A);
-  if (view==="dampers"){ try { drawRoll(run,A); } catch(e){ console.error("roll", e); } for (const c of Object.keys(A.damp||{})) drawHist($("#dh"+c), A.damp[c].hist); }
+  if (view==="dampers"){ try { drawRoll(run,A); } catch(e){ console.error("roll", e); } const R=dampRef(run), cs=Object.keys(A.damp||{}), ym=Math.ceil(Math.max(...cs.map(c=>Math.max(...histPct(A.damp[c].hist))), ...(R?cs.map(c=>R.h[c]?Math.max(...R.h[c]):0):[0]), 1)); for (const c of cs) drawHist($("#dh"+c), A.damp[c].hist, {ymax:ym, ref:R&&R.h[c]}); }
   wireSugInputs(run); wireRace(run); wireFfb(); wireTabs(); if (view==="learn") wireLearn(run);
   if (view==="tyres"){ wireTyreCsv(run, A); wireNightPlan(); }
   if (view==="graphs") wireAnalysis();
@@ -3688,13 +3689,23 @@ function wireSugInputs(run){
     run.selMap[s.key] = cb.checked ? Math.max(0, s.opts.findIndex(o=>!o.limit)) : -1; rerender(); });
   document.querySelectorAll('.opts input[type="radio"]').forEach(r=>r.onchange=()=>{ const s=run.sug[+r.dataset.s]; run.selMap[s.key]=+r.dataset.o; rerender(); });
 }
-function drawHist(cv, hist){
-  if (!cv) return; const [c,w,h]=canvasCtx(cv,140), max=Math.max(...hist,1), bw=(w-20)/hist.length;
-  c.font="10px system-ui"; c.fillStyle=css("--muted");
-  hist.forEach((v,i)=>{ const x=10+i*bw, bh=(v/max)*(h-24);
-    c.fillStyle = i<26||i>34 ? css("--os") : css("--us"); c.globalAlpha = i<30 ? 0.6 : 1; c.fillRect(x, h-16-bh, bw-1, bh); });
-  c.globalAlpha=1; c.fillStyle=css("--muted"); c.fillText("-300",4,h-3); c.fillText("0",w/2-3,h-3); c.fillText("+300 mm/s",w-52,h-3);
+const histPct = hist => { const n=hist.reduce((a,b)=>a+b,0)||1; return hist.map(v=>v/n*100); };
+function drawHist(cv, hist, o={}){
+  if (!cv) return; const [c,w,h]=canvasCtx(cv,150), P=histPct(hist), ymax=o.ymax||Math.max(...P,1), bw=(w-20)/P.length, Y=v=>h-16-(Math.min(v,ymax)/ymax)*(h-26);
+  P.forEach((v,i)=>{ const x=10+i*bw; c.fillStyle = i<26||i>34 ? css("--os") : css("--us"); c.globalAlpha = i<30 ? 0.6 : 1; c.fillRect(x, Y(v), bw-1, h-16-Y(v)); });
+  c.globalAlpha=1;
+  // the low / high speed split (±40 mm/s)
+  c.strokeStyle=css("--muted"); c.setLineDash([3,3]); for (const i of [26,35]){ const x=10+i*bw-0.5; c.beginPath(); c.moveTo(x,8); c.lineTo(x,h-16); c.stroke(); } c.setLineDash([]);
+  if (o.ref){ c.strokeStyle=css("--ink"); c.lineWidth=1.6; c.beginPath(); o.ref.forEach((v,i)=>{ const x=10+i*bw+bw/2; i?c.lineTo(x,Y(v)):c.moveTo(x,Y(v)); }); c.stroke(); }
+  c.font="10px system-ui"; c.fillStyle=css("--muted"); c.fillText("-300",4,h-3); c.fillText("0",w/2-3,h-3); c.fillText("+300 mm/s",w-52,h-3); c.fillText(ymax.toFixed(0)+"% per 10 mm/s",12,10);
 }
+// another stint to draw against: an open recording of the same car first, else the last stored stint of this car
+function dampRef(run){
+  const o=[...runs].reverse().find(r=>r!==run && r.carPath===run.carPath && r.A && r.A.damp && r.A.damp.LF);
+  if (o) return {label:`${((o.info||{}).WeekendInfo||{}).TrackDisplayName||"other track"} · ${((o.name||"").match(/\d{4}-\d\d-\d\d \d\d-\d\d/)||["other stint"])[0].replace(/-(\d\d)$/,":$1")}`, h:Object.fromEntries(Object.entries(o.A.damp).map(([c,d])=>[c,histPct(d.hist)])), sd:Object.fromEntries(Object.entries(o.A.damp).map(([c,d])=>[c,d.sd])), hs:Object.fromEntries(Object.entries(o.A.damp).map(([c,d])=>[c,d.hsB+d.hsR]))};
+  const L=Object.values(LEARN||{}).filter(r=>r.car===run.carPath && r.dh && r.id!==run.learnedId).sort((a,b)=>b.date-a.date)[0];
+  if (L){ const d=new Date(L.date); return {label:`${L.trackName||"stored stint"} · ${d.getDate()}/${d.getMonth()+1} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`, h:L.dh, sd:L.dsd||{}, hs:L.dhs||{}}; }
+  return null; }
 let view = "home";
 const lc = s => s ? s[0].toLowerCase()+s.slice(1) : s;
 // ---------- since your baseline: what you changed, what each change does, how they add up, and what to undo first ----------
@@ -6794,7 +6805,10 @@ function learnRecord(run, A, opts){
     tyreT: A.tw ? {F:num(A.tw.front), R:num(A.tw.rear), sPF:num(parseFloat((SET.press(run,"leftfront")||{}).raw)), sPR:num(parseFloat((SET.press(run,"leftrear")||{}).raw)),
       pF: A.endTyres && A.endTyres.t.LF ? num((A.endTyres.t.LF.hot+A.endTyres.t.RF.hot)/2) : null} : null,
     clim: (()=>{ try { return stintClimate(run, A); } catch(e){ return null; } })(),
-    pr: (()=>{ try { return prRecord(pitchRoll(run, A)); } catch(e){ return null; } })(),   // pitch and roll gradients with the suspension settings, to show what setup changes did   // measured track / air temperature and time of day during the stint (night stints)
+    pr: (()=>{ try { return prRecord(pitchRoll(run, A)); } catch(e){ return null; } })(),
+    dh: A.damp&&A.damp.LF ? Object.fromEntries(Object.entries(A.damp).map(([c,d])=>[c, histPct(d.hist).map(v=>+v.toFixed(2))])) : undefined,   // damper histograms (% per 10 mm/s), to draw later stints against
+    dsd: A.damp&&A.damp.LF ? Object.fromEntries(Object.entries(A.damp).map(([c,d])=>[c, +d.sd.toFixed(1)])) : undefined,
+    dhs: A.damp&&A.damp.LF ? Object.fromEntries(Object.entries(A.damp).map(([c,d])=>[c, +(d.hsB+d.hsR).toFixed(3)])) : undefined,   // pitch and roll gradients with the suspension settings, to show what setup changes did   // measured track / air temperature and time of day during the stint (night stints)
     wearUsed: A.wear && A.wear.laps>0 ? {laps:A.wear.laps, F:num(Math.max(...["LF","RF"].filter(c=>A.wear.t[c]).map(c=>100-A.wear.t[c].min))), R:num(Math.max(...["LR","RR"].filter(c=>A.wear.t[c]).map(c=>100-A.wear.t[c].min)))} : null,
     // tread used per lap (front / rear, worst tyre of the axle), for Hanna's double-stint call before she has measured it
     wearF:num(A.wear && A.wear.t.LF && A.wear.t.RF ? Math.max(A.wear.t.LF.perLap, A.wear.t.RF.perLap) : NaN), wearR:num(A.wear && A.wear.t.LR && A.wear.t.RR ? Math.max(A.wear.t.LR.perLap, A.wear.t.RR.perLap) : NaN)};
