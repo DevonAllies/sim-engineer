@@ -3605,7 +3605,7 @@ function render(){
      <p class="muted" style="font-size:12px">${run.ch.Lat&&run.ch.Lon?"Map is your best lap. Dots are slide moments from all laps used.":"Live stints have no GPS, so this is your best lap laid out by distance (the track map comes with the full-data stint). Dots are slides."}</p></div>
     <div class="tablewrap">${balanceTable(A)}
      <p class="muted" style="font-size:12px">Entry = on the brakes, mid = coasting / part throttle (split below), exit = throttle above 40%. Steering ratio ${fmt(A.ratio)}:1 (estimated from gentle cornering).</p></div></div>
-  </section>` + safe(()=>midSplitHTML(run, A),"midsplit") + safe(()=>trafficHTML(run, A),"traffic") + safe(()=>balanceWhyHTML(run, A),"balwhy") + cornerBalanceHTML(run, A) + limitHTML(run, A) + arbHTML(run, A) + rotationHTML(run, A) + areaCards("balance"),
+  </section>` + safe(()=>midSplitHTML(run, A),"midsplit") + safe(()=>trafficHTML(run, A),"traffic") + safe(()=>balanceWhyHTML(run, A),"balwhy") + safe(()=>pitchRollHTML(run, A),"pitchroll") + cornerBalanceHTML(run, A) + limitHTML(run, A) + arbHTML(run, A) + rotationHTML(run, A) + areaCards("balance"),
     brakes: () => inCarHTML(run, A) + brakesHTML(run, A) + areaCards("brakes"),
     loss: () => gpHTML(run, A),
     gp: () => safe(()=>techHTML(run, A),"Technique scores") + gpHTML(run, A) + safe(()=>inputsHTML(run, A, S),"inputs") + safe(()=>refLapHTML(run, A),"reflap") + (()=>{ try { return teamCompareHTML(run, A); } catch(e){ console.error(e); return ""; } })(),
@@ -3971,7 +3971,8 @@ function aeroRef(run, A, S){
     if (MF){ const v=MF.f({f,r,w:Number.isFinite(w0)?w0:0}); if (Number.isFinite(v)) return v; }
     return Number.isFinite(b0)&&Number.isFinite(fRef)&&Number.isFinite(rRef) ? b0 + kRake*((r-f)-(rRef-fRef)) + kF*(fRef-f) : NaN; };
   if (MF) src=`your aero map (${MF.n} calculator points, ${MF.name} fit, ±${MF.rmse.toFixed(2)}%)`;
-  return {b0, fRef, rRef, w0, kRake, kF, src, floor, bal, fT, rT, rakeT, calcOK:Number.isFinite(b0)||!!MF, MF, win:(PROFILES[run.carPath]||{}).aeroWin};
+  const win=(PROFILES[run.carPath]||{}).aeroWin, guess=!win && !(+S.frontRH>0 && +S.rearRH>0);
+  return {b0, fRef, rRef, w0, kRake, kF, src, floor:guess?(()=>1):floor, guess, bal, fT, rT, rakeT, calcOK:Number.isFinite(b0)||!!MF, MF, win};
 }
 function rakePhases(run, A, S){
   const ch=run.ch; if (!A.rh || !ch.LFrideHeight || !ch.LRrideHeight || !ch.LongAccel) return null;
@@ -4533,8 +4534,8 @@ function rakePhasesHTML(run, A, S){
   const X=rakePhases(run,A,S); if (!X) return "";
   const {R, rows, st}=X, pc=v=>Number.isFinite(v)?fmt(v,1)+"%":"–", sg=v=>Number.isFinite(v)?(v>0?"+":"")+fmt(v,1):"–";
   const note=r=>{ const t=[];
-    if (r.F<R.fT-3) t.push("front below its window: the floor can stall");
-    if (r.rake>R.rakeT+5) t.push("lots of rake: diffuser can stall");
+    if (!R.guess && r.F<R.fT-3) t.push("front below its window: the floor can stall");
+    if (!R.guess && r.rake>R.rakeT+5) t.push("lots of rake: diffuser can stall");
     if (Number.isFinite(r.dBal) && r.dBal>1.5) t.push("aero moves forward: rear lighter, can feel loose");
     if (Number.isFinite(r.dBal) && r.dBal<-1.5) t.push("aero moves back: front lighter, can push");
     if (r.load<0.25) t.push("little aero at this speed: mechanical grip decides");
@@ -4547,8 +4548,9 @@ function rakePhasesHTML(run, A, S){
   const cs=X.corners;
   return `<section><h2>Rake and aero through the lap <small>ride heights in each phase, and the aero balance and downforce they give</small></h2>
    <p class="summary">${say.join(" ")}</p>
+   ${R.guess?`<p class="muted" style="font-size:12px;margin:0 0 6px">This car has no ride-height window (and you haven't set targets), so there's nothing to score the floor against: "Floor working" is left blank and "Downforce vs top speed" is from speed alone. A slow corner riding higher than the straight is normal: at that speed the aero carries only a few percent of top-speed load and the tyres and springs decide. For the floor at speed, use "Ride height at speed" and the fast-corner table above.`:""}
    <div class="tablewrap"><table><tr><th>Phase</th><th>Speed</th><th>Front / rear RH</th><th>Rake</th><th>Aero balance (front)</th><th>vs straight</th><th>Downforce vs top speed</th><th>Floor working</th><th>Time per lap</th></tr>
-    ${rows.map(r=>`<tr><td>${r.name}</td><td>${fmt(r.V,0)} km/h</td><td>${fmt(r.F,1)} / ${fmt(r.R,1)} mm</td><td><b>${fmt(r.rake,1)} mm</b></td><td>${pc(r.bal)}</td><td>${sg(r.dBal)}</td><td>${Number.isFinite(r.load)?Math.round(r.load*100)+"%":"–"}</td><td>${Math.round(r.eff*100)}%</td><td>${fmt(r.secs,1)} s</td></tr>
+    ${rows.map(r=>`<tr><td>${r.name}</td><td>${fmt(r.V,0)} km/h</td><td>${fmt(r.F,1)} / ${fmt(r.R,1)} mm</td><td><b>${fmt(r.rake,1)} mm</b></td><td>${pc(r.bal)}</td><td>${sg(r.dBal)}</td><td>${Number.isFinite(r.load)?Math.round(r.load*100)+"%":"–"}</td><td>${R.guess?"–":Math.round(r.eff*100)+"%"}</td><td>${fmt(r.secs,1)} s</td></tr>
       ${note(r)?`<tr><td></td><td colspan="8" class="muted" style="font-size:11px;padding-top:0">${note(r)}</td></tr>`:""}`).join("")}</table></div>
    ${cs.length?`<h3 style="font-size:14px;margin:12px 0 6px">Corner by corner <small class="muted">rake (mm) and aero balance at each moment, averaged over your laps</small></h3>
    ${trackMapSVG(run,A,{note:false})}
@@ -6655,6 +6657,87 @@ function trafficBal(A){
   const shift=c?Object.fromEntries(Object.keys(BAL_KEYS).map(k=>[k, t[k]!=null&&c[k]!=null? +(t[k]-c[k]).toFixed(2) : null])):null;
   return {bal:t, clean:c, shift:shift&&Object.values(shift).some(v=>v!=null)?shift:null, laps:(A.traffic||[]).length}; }
 // what following a car does to this car, from every dry stint with both clean and traffic laps (weighted by traffic laps)
+// ---------- pitch and roll gradients, and what they do to the balance ----------
+// Heights move with speed (downforce) as much as with braking, so each sample is compared with steady running at the same speed:
+// what's left is the pitch from braking or power, per g. Roll from the left−right heights per g of cornering.
+// Then, inside this stint: does the balance move with that pitch? (understeer against the rake change, on entry and on exit)
+const PR_SET = /(HeaveSpring|ThirdSpring|Arb|TorsionBar|SpringRate|BumpRubber|LsComp|LsRbd|LowSpeedCompression|LowSpeedRebound|BrakePressureBias|RampAngle|FrictionFaces|Preload)/;
+function pitchRoll(run, A){
+  if (A._pr!==undefined) return A._pr; const ch=run.ch; if (!ch.LFrideHeight || !ch.LRrideHeight || !ch.LongAccel || !A.idx) return A._pr=null;
+  const G=9.81, wb=(A.wb||2.7)*1000, F=j=>(ch.LFrideHeight[j]+ch.RFrideHeight[j])*500, R=j=>(ch.LRrideHeight[j]+ch.RRrideHeight[j])*500, bin=v=>Math.round(v*3.6/10);
+  const ref={}; for (const j of A.idx){ const v=ch.Speed[j]; if (v<15 || Math.abs(ch.LatAccel[j])>0.2*G || ch.Brake[j]>0.02 || Math.abs(ch.LongAccel[j])>0.15*G) continue; const b=bin(v); (ref[b]=ref[b]||{f:[],r:[]}); ref[b].f.push(F(j)); ref[b].r.push(R(j)); }
+  const RF={}; for (const [b,o] of Object.entries(ref)) if (o.f.length>=25) RF[b]={f:median(o.f), r:median(o.r)};
+  const at=v=>RF[bin(v)]||RF[bin(v)-1]||RF[bin(v)+1];
+  // the moment you hit the brakes (or the throttle): heights just before against just after, a fraction of a second apart, so the speed
+  // (and with it the downforce) has barely changed; what's left of the speed change is taken out with the car's own height-against-speed² slope
+  // downforce sink per (m/s)²: from the static heights in the garage to the heights at top speed (banking and kerbs can't bend it)
+  const sv=(re)=>{ const e=(run.setupFlat||[]).filter(e=>re.test(e.path)).map(e=>parseFloat(e.raw)).filter(Number.isFinite); return e.length?mean(e):NaN; };
+  const sF=sv(/(LeftFront|RightFront)\.RideHeight$/), sR=sv(/(LeftRear|RightRear)\.RideHeight$/), vTop=pct(A.idx.map(j=>ch.Speed[j]),0.95)**2/1000;
+  const kF=A.rh&&Number.isFinite(sF)&&vTop>1?(A.rh.front-sF)/vTop:0, kR=A.rh&&Number.isFinite(sR)&&vTop>1?(A.rh.rear-sR)/vTop:0;
+  const avg=(j0,j1,fn)=>{ let s=0,n=0; for (let j=j0;j<=j1;j++){ s+=fn(j); n++; } return s/n; }, tk=run.tick, idxSet=new Set(A.idx);
+  const ev=(on, latLim)=>{ const out=[]; let last=-1e9; for (const l of A.rep) for (let j=l.s+tk;j<l.e-tk;j++){ if (j-last<tk*2 || !on(j)) continue; last=j;
+      const b0=j-Math.round(tk*0.25), b1=j-Math.round(tk*0.05), a0=j+Math.round(tk*0.3), a1=j+Math.round(tk*0.5); if (!idxSet.has(b0)||!idxSet.has(a1)) continue;
+      let latMax=0; for (let q=b0;q<=a1;q++) latMax=Math.max(latMax, Math.abs(ch.LatAccel[q])); if (latMax>latLim*G) continue;
+      const g=(avg(a0,a1,q=>ch.LongAccel[q])-avg(b0,b1,q=>ch.LongAccel[q]))/G, dv2=(avg(a0,a1,q=>ch.Speed[q]**2)-avg(b0,b1,q=>ch.Speed[q]**2))/1000;
+      if (Math.abs(g)<0.2) continue;
+      out.push({g:Math.abs(g), dF:avg(a0,a1,F)-avg(b0,b1,F)-kF*dv2, dR:avg(a0,a1,R)-avg(b0,b1,R)-kR*dv2}); }
+    return out; };
+  const E=(L)=>{ if (L.length<3) return {F:NaN, R:NaN, n:L.length, gMax:NaN}; return {F:median(L.map(e=>e.dF/e.g)), R:median(L.map(e=>e.dR/e.g)), n:L.length, gMax:median(L.map(e=>e.g))}; };
+  const brk=E(ev(j=>ch.Brake[j]>0.3 && ch.Brake[j-Math.round(tk*0.15)]<0.05 && ch.Speed[j]*3.6>100, 0.5));
+  const acc=E(ev(j=>ch.Throttle[j]>0.8 && ch.Throttle[j-Math.round(tk*0.4)]<0.4 && ch.Brake[j]<0.02 && ch.Speed[j]*3.6>50, 2.0));
+  const deg=(dF,dR)=>Math.atan((dR-dF)/wb)*180/Math.PI; brk.pitch=deg(brk.F,brk.R); acc.pitch=deg(acc.F,acc.R);   // + = nose down
+  const RC=(()=>{ try { return rollCal(run,A); } catch(e){ return null; } })(), roll=RC?(RC.gradF+RC.gradR)/2:NaN;
+  // inside the stint: understeer against the rake change from steady running at the same speed, cornering at 0.6 g or more
+  const sens=(sel)=>{ const P=[]; for (const j of A.idx){ if (!A.us || !Number.isFinite(A.us[j]) || Math.abs(ch.LatAccel[j])<0.6*G || !sel(j)) continue; const r0=at(ch.Speed[j]); if (!r0) continue; P.push([(R(j)-F(j))-(r0.r-r0.f), A.us[j]]); }
+    if (P.length<150) return null; const c=fitLS(P.map(p=>[p[0]]), P.map(p=>p[1])); if (!c) return null;
+    const xs=P.map(p=>p[0]), mx=mean(xs), sx=Math.sqrt(mean(xs.map(x=>(x-mx)**2))), ys=P.map(p=>p[1]), my=mean(ys), sy=Math.sqrt(mean(ys.map(y=>(y-my)**2)));
+    const r=sx&&sy? mean(P.map(([x,y])=>(x-mx)*(y-my)))/(sx*sy) : 0;
+    return {k:c[1], n:P.length, r, typ:pct(xs.map(Math.abs),0.8)}; };
+  const entry=sens(j=>ch.Brake[j]>0.05), exit=sens(j=>ch.Throttle[j]>0.4 && ch.Brake[j]<0.02);
+  const setup={}; for (const e of (run.setupFlat||[])) if (PR_SET.test(e.path)) setup[e.path.replace(/^CarSetup\./,"").replace(/^(Chassis|Dampers|InCarSystems)\./,"")]=String(e.raw).trim();
+  return A._pr={brk, acc, roll, rollF:RC?RC.gradF:NaN, rollR:RC?RC.gradR:NaN, gMaxLat:RC?RC.gMax:NaN, entry, exit, setup}; }
+function prRecord(P){ if (!P) return null; const r=v=>Number.isFinite(v)?+v.toFixed(3):null;
+  return {bF:r(P.brk.F), bR:r(P.brk.R), bP:r(P.brk.pitch), aF:r(P.acc.F), aR:r(P.acc.R), aP:r(P.acc.pitch), roll:r(P.roll), eK:P.entry?r(P.entry.k):null, xK:P.exit?r(P.exit.k):null, setup:P.setup}; }
+function pitchRollHTML(run, A){
+  const P=pitchRoll(run,A); if (!P) return "";
+  const f=(v,d=1)=>Number.isFinite(v)?fmt(v,d):"–", sg=(v,d=1)=>!Number.isFinite(v)?"–":`${v>=0?"+":"−"}${Math.abs(v).toFixed(d)}`;
+  const isP=!!(P.setup["Front.HeaveSpringRate"]||P.setup["Rear.ThirdSpringRate"]);
+  const B=P.brk, X=P.acc, bal=(p,b)=>{ const x=A.bins&&A.bins[p+b]; return x&&x.n>=30&&Number.isFinite(x.med)?x.med:NaN; };
+  const ent=mean(["low","med","high"].map(b=>bal("entry",b)).filter(Number.isFinite)), mid=mean(["low","med","high"].map(b=>bal("mid",b)).filter(Number.isFinite)), ext=mean(["low","med","high"].map(b=>bal("exit",b)).filter(Number.isFinite));
+  // what the pitch does to the balance in this stint (only when the link is clear enough to read)
+  const link=(S, what)=>{ if (!S || Math.abs(S.r)<0.12) return `<span class="muted">no clear link in this stint (${S?`r ${S.r.toFixed(2)}`:"too few samples"})</span>`;
+    const per=S.k*Math.max(2,S.typ); return `${sg(S.k,3)}° per mm of rake: ${what} ${f(S.typ,1)} mm of rake moves the balance ${sg(per,2)}° (${per>0?"more understeer":"looser"}) <span class="muted">· r ${S.r.toFixed(2)}, ${S.n} samples</span>`; };
+  const advice=[];
+  if (Number.isFinite(ent)&&Number.isFinite(mid) && ent<mid-0.25 && P.entry && P.entry.k<0 && Math.abs(P.entry.r)>=0.12)
+    advice.push(`<b>Loose on entry, and it follows the dive.</b> On the brakes the car runs ${f(ent,2)}° against ${f(mid,2)}° mid-corner, and more rake on entry makes it looser in this stint. Less pitch under braking keeps the aero balance where it is mid-corner: ${isP?"a stiffer front heave spring or a smaller front heave gap (it catches the dive sooner), or more front low-speed compression to slow it":"stiffer front springs, less front bump-rubber gap, or more front low-speed compression to slow it"}. Moving brake bias rearward also loads the front less on entry.`);
+  const linkE=P.entry && Math.abs(P.entry.r)>=0.12, smallPitch=!Number.isFinite(B.pitch) || Math.abs(B.pitch)<0.1;
+  if (Number.isFinite(ent)&&Number.isFinite(mid) && ent<mid-0.25 && (!linkE || smallPitch))
+    advice.push(`<b>Loose on entry, but not from pitch.</b> On the brakes the car runs ${f(ent,2)}° against ${f(mid,2)}° mid-corner, yet ${smallPitch?`the body barely pitches under braking (${sg(B.pitch,2)}°/g)`:"the balance doesn't follow the dive in this stint"}, so the aero balance isn't what moves. Look at what steadies the rear on the brakes instead: the diff (a lower coast ramp angle, more friction faces or more preload all lock it more off the throttle, which adds understeer on entry), more rear low-speed rebound (holds the rear down as the weight comes off it: understeer under braking), more front low-speed compression (understeer under braking and at turn-in), or a little more front brake bias.`);
+  if (Number.isFinite(ext)&&Number.isFinite(mid) && ext>mid+0.25 && P.exit && P.exit.k<0 && Math.abs(P.exit.r)>=0.12)
+    advice.push(`<b>Pushes on exit, and it follows the squat.</b> On power the car runs ${f(ext,2)}° against ${f(mid,2)}° mid-corner, and in this stint less rake (the rear squatting) goes with more understeer. Less squat keeps the aero balance forward: ${isP?"a stiffer rear third spring or a smaller third-spring gap":"stiffer rear springs or less rear bump-rubber gap"}. On the dampers, less rear low-speed compression and less front low-speed rebound both reduce on-throttle understeer; on the diff, a higher drive ramp angle or less preload lets it unlock more on power.`);
+  if (Number.isFinite(B.F) && B.F<-2 && Number.isFinite(B.gMax)) advice.push(`<b>Front dive:</b> under ${f(B.gMax,1)} g of braking the front drops about ${f(-B.F*B.gMax,1)} mm as the brakes go on (the rear ${B.R<0?"drops "+f(-B.R*B.gMax,1)+" mm too: the whole car sinks more than it pitches":"rises "+f(B.R*B.gMax,1)+" mm"}), on top of where it runs at that speed. Watch the floor on the ground on the Aero page in braking zones: if the front touches there, the front ${isP?"heave spring / gap":"springs or bump rubbers"} are the fix, not more ride height everywhere.`);
+  if (Number.isFinite(P.roll)) advice.push(`<b>Roll:</b> ${f(P.roll,2)}° per g, about ${f(P.roll*(P.gMaxLat||1.5),2)}° in a ${f(P.gMaxLat||1.5,1)} g corner. That is the body on its anti-roll bars and corner springs${isP?" (the heave and third springs don't resist roll: that's what they're for)":""}. Stiffer bars at both ends mean less roll, a steadier floor in fast sweepers and a quicker response, at the cost of mechanical grip over kerbs and bumps; softer at both ends the opposite (rough tracks). Which end gets the stiffness sets the mechanical balance: more at the front gives more understeer, more at the rear makes the car looser. The left−right heights can't show that split (the body rolls as one piece), so it comes from the bars and springs you change: the table below shows what each change did.`);
+  // the stints at this car and track: setup against gradients and balance
+  const track=learnTrackOf(run), L=Object.values(LEARN||{}).filter(r=>r.car===run.carPath && r.track===track && r.pr && !r.wet && r.date>=LEARN_CUTOFF).sort((a,b)=>a.date-b.date).slice(-8);
+  const keys=[...new Set(L.flatMap(r=>Object.keys(r.pr.setup||{})))].filter(k=>new Set(L.map(r=>(r.pr.setup||{})[k])).size>1);
+  const dt=d=>{ const x=new Date(d); return `${x.getDate()}/${x.getMonth()+1} ${String(x.getHours()).padStart(2,"0")}:${String(x.getMinutes()).padStart(2,"0")}`; };
+  const hist = L.length>=2 ? `<h3 style="margin:12px 0 4px">Your stints here: what the setup changes did</h3>
+    <div class="tablewrap"><table style="font-size:12px"><tr><th>Stint</th><th>Best</th><th>Roll °/g</th><th>Braking: front / rear mm/g</th><th>Power: front / rear mm/g</th><th>Entry · mid · exit</th>${keys.map(k=>`<th>${esc(k.replace(/\./g," "))}</th>`).join("")}</tr>
+     ${L.map(r=>`<tr><td>${dt(r.date)}</td><td>${r.best?fmtTime(r.best):"–"}</td><td>${f(r.pr.roll,2)}</td><td>${sg(r.pr.bF)} / ${sg(r.pr.bR)}</td><td>${sg(r.pr.aF)} / ${sg(r.pr.aR)}</td><td>${r.bal?[r.bal.entry,r.bal.mid,r.bal.exit].map(v=>f(v,2)).join(" · "):"–"}</td>${keys.map((k,i)=>`<td>${esc((r.pr.setup||{})[k]||"–")}</td>`).join("")}</tr>`).join("")}</table></div>
+    <p class="muted" style="font-size:12px;margin:4px 0 0">${keys.length?"Only the settings that differ between these stints are shown.":"The suspension settings are the same in all of these stints, so differences come from fuel, tyres and track."} Gradients move a little from stint to stint on their own; look for changes that follow a setup change.</p>`
+    : `<p class="muted" style="font-size:12px;margin:8px 0 0">Each stint from now on stores its pitch and roll with its setup, so after two or more here this section shows what each bar, spring or gap change did to them and to the balance.</p>`;
+  return `<section><h2>Pitch and roll <small>how the body moves under braking, power and cornering, and what it does to the balance</small></h2>
+    <div class="grid" style="margin-bottom:8px">
+      <div class="stat"><div class="k">Pitch under braking</div><div class="v">${sg(B.pitch,2)}°/g</div><div class="s">front ${sg(B.F)} mm/g · rear ${sg(B.R)} mm/g</div></div>
+      <div class="stat"><div class="k">Pitch on power</div><div class="v">${sg(X.pitch,2)}°/g</div><div class="s">front ${sg(X.F)} mm/g · rear ${sg(X.R)} mm/g</div></div>
+      <div class="stat"><div class="k">Roll gradient</div><div class="v">${f(P.roll,2)}°/g</div><div class="s">front ${f(P.rollF,2)} · rear ${f(P.rollR,2)}</div></div>
+      <div class="stat"><div class="k">Balance entry · mid · exit</div><div class="v" style="font-size:18px">${f(ent,2)} · ${f(mid,2)} · ${f(ext,2)}</div><div class="s">° understeer (+) / oversteer (−)</div></div>
+    </div>
+    <div class="tablewrap"><table style="font-size:12.5px"><tr><th></th><th>What the balance does with pitch, this stint</th></tr>
+      <tr><td>Entry (braking)</td><td>${link(P.entry,"a typical")}</td></tr><tr><td>Exit (power)</td><td>${link(P.exit,"a typical")}</td></tr></table></div>
+    ${advice.length?`<div style="margin-top:8px" data-keep>${advice.map(a=>`<p data-keep style="margin:6px 0;font-size:13px">${a}</p>`).join("")}</div>`:""}
+    ${hist}
+    <p class="muted" style="font-size:12px;margin:8px 0 0">Pitch: the change in ride height per g as the brakes or the throttle go on (the downforce coming off as you slow down isn't counted as dive). + nose down. Measured over ${B.n} brake applications and ${X.n} throttle applications out of corners, braking in a straight line (heights just before against 0.3–0.5 s after, with the small speed change taken out). "Per mm of rake": how the understeer angle moves with the rake change in corners at 0.6 g or more; r says how tight that link is (0 = none, ±1 = exact).</p></section>`; }
 function trafficShiftOf(car){
   const L=Object.values(LEARN||{}).filter(r=>r.car===car && !r.wet && r.trafShift && r.date>=LEARN_CUTOFF);
   if (!L.length) return null;
@@ -6710,7 +6793,8 @@ function learnRecord(run, A, opts){
     // tyre temperature (garage-equivalent), hot and starting pressures, and tread used: for the temperature and wear models
     tyreT: A.tw ? {F:num(A.tw.front), R:num(A.tw.rear), sPF:num(parseFloat((SET.press(run,"leftfront")||{}).raw)), sPR:num(parseFloat((SET.press(run,"leftrear")||{}).raw)),
       pF: A.endTyres && A.endTyres.t.LF ? num((A.endTyres.t.LF.hot+A.endTyres.t.RF.hot)/2) : null} : null,
-    clim: (()=>{ try { return stintClimate(run, A); } catch(e){ return null; } })(),   // measured track / air temperature and time of day during the stint (night stints)
+    clim: (()=>{ try { return stintClimate(run, A); } catch(e){ return null; } })(),
+    pr: (()=>{ try { return prRecord(pitchRoll(run, A)); } catch(e){ return null; } })(),   // pitch and roll gradients with the suspension settings, to show what setup changes did   // measured track / air temperature and time of day during the stint (night stints)
     wearUsed: A.wear && A.wear.laps>0 ? {laps:A.wear.laps, F:num(Math.max(...["LF","RF"].filter(c=>A.wear.t[c]).map(c=>100-A.wear.t[c].min))), R:num(Math.max(...["LR","RR"].filter(c=>A.wear.t[c]).map(c=>100-A.wear.t[c].min)))} : null,
     // tread used per lap (front / rear, worst tyre of the axle), for Hanna's double-stint call before she has measured it
     wearF:num(A.wear && A.wear.t.LF && A.wear.t.RF ? Math.max(A.wear.t.LF.perLap, A.wear.t.RF.perLap) : NaN), wearR:num(A.wear && A.wear.t.LR && A.wear.t.RR ? Math.max(A.wear.t.LR.perLap, A.wear.t.RR.perLap) : NaN)};
