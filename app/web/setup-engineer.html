@@ -425,7 +425,7 @@ function feelCheckHTML(run, A){
       ${D.length?`<p style="margin:4px 0 0"><b>Driving</b> (GP has the tips): ${D.map(r=>`<b>T${r.n}</b> ${esc(r.why.join("; "))}`).join(" · ")}.</p>`:""}
       ${S.length?`<p style="margin:4px 0 0"><b>Setup</b>: ${S.map(r=>`T${r.n}`).join(", ")} push${S.length===1?"es":""} on your normal laps too, without going in too fast or getting on the power early.</p>`:""}
       ${Rt.length?`<p style="margin:4px 0 0"><b>Not here</b>: ${Rt.map(r=>`T${r.n}`).join(", ")} turn${Rt.length===1?"s":""} clearly more than your other corners, so the push isn't coming from there.</p>`:""}
-      <p class="muted" style="font-size:12px;margin:4px 0 0">${D.length&&S.length?`Only the setup share (${S.length} of ${D.length+S.length} corners) moves the anti-roll bar target; fixing the driving in the others comes first.`:D.length?`So the bar target isn't moved for this: fix the driving first and see if it still pushes.`:`So the anti-roll bar target moves with your answer (Changes and the bar grid follow it after ${MIN_LAPS} clean laps).`}</p></div>`); }
+      <p class="muted" style="font-size:12px;margin:4px 0 0">${D.length&&S.length?`Only the setup share (${S.length} of ${D.length+S.length} corners) moves the anti-roll bar target; fixing the driving in the others comes first.`:D.length?`So the bar target isn't moved for this: fix the driving first and see if it still pushes.`:`So the anti-roll bar target moves with your answer (Changes and the bar grid follow it after ${minLaps(run)} clean laps).`}</p></div>`); }
   return out.join("");
 }
 // never let this box take the page (or itself) down: show what went wrong instead
@@ -3652,8 +3652,8 @@ function render(){
   { const d=W.dampers, a=W.aero, h=W.home;
     W.dampers=()=>d()+safe(()=>dampCrossHTML(run, A),"dampCross");
     W.aero=()=>a()+safe(()=>wingSweepHTML(run, A),"wingSweep")+safe(()=>aeroCrossHTML(run, A, S),"aeroCross");
-    W.home=()=>{ const here=Object.values(LEARN||{}).filter(r=>r.car===run.carPath && r.track===learnTrackOf(run) && r.laps>=MIN_LAPS && r.date>=LEARN_CUTOFF).length;
-      return h() + (here<3 ? `<section><h2>New track: predictions from your other tracks <small>${here} stint${here===1?"":"s"} of ${MIN_LAPS}+ laps here so far</small></h2><p class="muted" style="margin:0">What this car does everywhere else, applied here: the ride heights to start from, how hard the dampers will work, and the setup from the most similar track.</p></section>`
+    W.home=()=>{ const here=Object.values(LEARN||{}).filter(r=>r.car===run.carPath && r.track===learnTrackOf(run) && r.laps>=minLaps(r) && r.date>=LEARN_CUTOFF).length;
+      return h() + (here<3 ? `<section><h2>New track: predictions from your other tracks <small>${here} stint${here===1?"":"s"} of ${minLaps(run)}+ laps here so far</small></h2><p class="muted" style="margin:0">What this car does everywhere else, applied here: the ride heights to start from, how hard the dampers will work, and the setup from the most similar track.</p></section>`
         + safe(()=>aeroCrossHTML(run, A, S),"aeroCross") + safe(()=>dampCrossHTML(run, A),"dampCross") : ""); }; }
   let body; try { body = W[view](); } catch(e){ console.error("view", view, e); body = `<section><h2>This tab couldn't be drawn</h2><p class="muted">${esc(String(e&&e.message||e))}</p><p class="muted" style="font-size:12px">${esc(String(e&&e.stack||"").split(String.fromCharCode(10)).slice(1,3).join(" · "))}</p></section>`; }
   out.innerHTML = head + body; try { infoize(out); } catch(e){ console.error("infoize", e); }
@@ -3774,7 +3774,7 @@ function sinceBaseHTML(run, A){
     <div class="tablewrap"><table style="font-size:13px"><tr><th>Setting</th><th>Baseline → now</th><th>What it does</th></tr>
     ${uniq.map(c=>`<tr${next&&c===next?' style="background:rgba(255,179,71,.10)"':""}><td><b>${esc(c.l)}</b></td><td style="white-space:nowrap">${v(c,c.from)} → <b>${v(c,c.to)}</b></td><td style="font-size:12.5px">${esc(c.e.txt||"")}${c.e.bal>0.25?' <span class="tag">understeer</span>':c.e.bal<-0.25?' <span class="tag">rotation</span>':""}${c.e.aero?' <span class="tag">aero platform</span>':""}</td></tr>`).join("")}</table></div>
     <p style="margin:8px 0 0;font-size:13px">${uniq.length>1?`<b>Together</b> they push the balance towards ${Math.abs(sum)<0.5?"about where it was (they cancel out)":sum>0?"<b>understeer</b>":"<b>rotation</b>"}. With ${uniq.length} changes at once the app can't tell which one did what: from here, change <b>one thing at a time</b>. `:""}
-      ${next?`<b>Undo first: ${esc(next.l)} back to ${v(next,next.from)}</b>: ${why}.${then?` <b>Then, if it oversteers on throttle:</b> ${esc(then.l)} back to ${v(then,then.from)}.`:""} Drive 5 clean laps and compare in Compare stints.`:"The car does what you like: keep it, and change one thing at a time from here."}</p></section>`; }
+      ${next?`<b>Undo first: ${esc(next.l)} back to ${v(next,next.from)}</b>: ${why}.${then?` <b>Then, if it oversteers on throttle:</b> ${esc(then.l)} back to ${v(then,then.from)}.`:""} Drive ${minLaps(run)} clean laps and compare in Compare stints.`:"The car does what you like: keep it, and change one thing at a time from here."}</p></section>`; }
 function setupOrderHTML(run, A){
   const S=settingsFor(run), items=[], first=k=>{ const s=areaSug(run,k).filter(x=>x.pr>=1)[0]; if (!s) return null; const o=s.opts&&s.opts[0]; return `${s.title}${o&&o.label?`: <b>${esc(o.label)}</b>`:""}`; };
   // 1. aero platform: the window check and the change that gets it in
@@ -3792,7 +3792,7 @@ function setupOrderHTML(run, A){
   for (const [k,n] of [["tyres","Tyres"],["dampers","Dampers"],["brakes","Brakes"]]){ const s=first(k); items.push({n, ok:!s, t:s?s+".":"nothing to change.", go:k}); }
   return `<section><h2>Setup, in order <small>the aero platform first, then the mechanical balance, then the rest: one thing at a time</small></h2>
     <div class="tablewrap"><table style="font-size:13px">${items.map((it,i)=>`<tr><td style="width:24px"><b>${i+1}</b></td><td style="white-space:nowrap"><b>${it.n}</b></td><td><span class="${it.ok===true?"ok":it.ok===false?"warn":"muted"}">${it.ok===true?"✓ ":""}</span>${it.t}</td><td><button class="ghost" data-go="${it.go}" style="padding:2px 10px">Open</button></td></tr>`).join("")}</table></div>
-    <p class="muted" style="font-size:12px;margin:6px 0 0">Work down the list: change the first thing that isn't ticked, drive 5 clean laps, then look again. The platform changes the balance, so the bars come after it.</p></section>`; }
+    <p class="muted" style="font-size:12px;margin:6px 0 0">Work down the list: change the first thing that isn't ticked, drive ${minLaps(run)} clean laps, then look again. The platform changes the balance, so the bars come after it.</p></section>`; }
 // Home: where the car is, area by area: what's good now (with the measured numbers) and what needs changing, what to change and why
 function statusHTML(run, A){
   const S=settingsFor(run), first=t=>{ const s=String(t||"").replace(/<[^>]+>/g,"").replace(/\s+/g," ").trim(); const m=s.match(/^(.+?[.!?])(\s+.+?[.!?])?(\s|$)/); return m?(m[1]+(m[2]&&m[1].length<90?m[2]:"")):s; };
@@ -3835,7 +3835,7 @@ function homeHTML(run, A){
   const bias=SET.bias(run), wing=SET.wing(run);
   return `<section>${raceBarHTML(A)}</section>
   <section class="home">
-    ${(A.sessLaps??A.rep.length)<MIN_LAPS ? `<p class="summary" style="color:var(--warn)">Early read: ${A.sessLaps??A.rep.length} of ${MIN_LAPS} clean laps on this setup${A.sessFrom&&A.sessFrom.length?` (this stint ${A.rep.length} + ${A.sessFrom.map(s=>`${s.laps} at ${new Date(s.date).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}`).join(" + ")})`:""}. Changes stay switched off until you've done ${MIN_LAPS}; your other stints today on exactly this setup count too.</p>` : (A.sessFrom&&A.sessFrom.length?`<p class="summary muted" style="font-size:12px">${A.sessLaps} clean laps on this setup today: this stint ${A.rep.length} + ${A.sessFrom.map(s=>`${s.laps} at ${new Date(s.date).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}`).join(" + ")}.</p>`:"")}
+    ${(A.sessLaps??A.rep.length)<minLaps(run) ? `<p class="summary" style="color:var(--warn)">Early read: ${A.sessLaps??A.rep.length} of ${minLaps(run)} clean laps on this setup${A.sessFrom&&A.sessFrom.length?` (this stint ${A.rep.length} + ${A.sessFrom.map(s=>`${s.laps} at ${new Date(s.date).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}`).join(" + ")})`:""}. Changes stay switched off until you've done ${minLaps(run)}; your other stints today on exactly this setup count too.</p>` : (A.sessFrom&&A.sessFrom.length?`<p class="summary muted" style="font-size:12px">${A.sessLaps} clean laps on this setup today: this stint ${A.rep.length} + ${A.sessFrom.map(s=>`${s.laps} at ${new Date(s.date).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}`).join(" + ")}.</p>`:"")}
     <p class="summary">${s1}</p>${s2?`<p class="summary">${s2}</p>`:""}${learnHomeLine(run)}
     ${(()=>{ const L=A.limit&&A.limit.rows||[], U=L.filter(r=>r.verdict==="under").map(r=>"T"+r.n), O=L.filter(r=>r.verdict==="over").map(r=>"T"+r.n), B=(A.bottom||[]).filter(p=>p.hardLaps);
       const bits=[U.length?`grip left at ${U.join(", ")}`:"", O.length?`over the limit at ${O.join(", ")}`:"", B.length?`bottoming at ${B.map(p=>p.name||fmt(p.d/1000,2)+" km").join(", ")}`:""].filter(Boolean);
@@ -5134,7 +5134,7 @@ function sugCardsHTML(run, keep, empty="Nothing stands out."){
   const list = run.sug.map((s,i)=>[s,i]).filter(([s])=>keep(s));
   return list.length ? list.map(([s,i])=>`<div class="sugg p${s.pr} ${sel[i]>=0?"on":"off"}">
      <label class="incl"><input type="checkbox" data-s="${i}" ${sel[i]>=0?"checked":""}> Use</label>
-     <span class="tag">${s.area}</span><span class="tag">${["","low","medium","high"][s.pr]} priority</span>${s.early?`<span class="tag">early read: ${run.A?(run.A.sessLaps??run.A.rep.length):"?"} of ${MIN_LAPS} laps</span>`:""}
+     <span class="tag">${s.area}</span><span class="tag">${["","low","medium","high"][s.pr]} priority</span>${s.early?`<span class="tag">early read: ${run.A?(run.A.sessLaps??run.A.rep.length):"?"} of ${minLaps(run)} laps</span>`:""}
      ${(()=>{ const D=driverOf(s), live=s.opts.filter(o=>!o.limit);
        return `<h3>${D?esc(D.h):s.title}</h3>${D?`<div class="muted measured">Measured: ${s.title}</div>`:""}
      <div class="opts">${live.length>1?`<p class="muted pick">Pick one, then make these changes in the garage:</p>`:`<p class="muted pick">In the garage:</p>`}${s.opts.map((o,oi)=>`<label class="opt ${o.limit?"lim":""}"><input type="radio" name="o${i}" data-s="${i}" data-o="${oi}" ${sel[i]===oi?"checked":""} ${o.limit?"disabled":""}>
@@ -6140,7 +6140,7 @@ function bottomHTML(run, A){
 // here this season (Bono's memory) and this run. Over the limit = tyres sliding: front pushing, rear stepping out, locking, wheelspin.
 function learnedEnv(run){
   if (!LEARN) return null; const trk=learnTrackOf(run), out=[];
-  for (const r of Object.values(LEARN)) if (r.car===run.carPath && r.track===trk && r.env && r.envV===2 && r.date>=LEARN_CUTOFF && r.laps>=MIN_LAPS) r.env.forEach((v,k)=>{ if (v!=null) out[k]=Math.max(out[k]??0, v); });
+  for (const r of Object.values(LEARN)) if (r.car===run.carPath && r.track===trk && r.env && r.envV===2 && r.date>=LEARN_CUTOFF && r.laps>=minLaps(r)) r.env.forEach((v,k)=>{ if (v!=null) out[k]=Math.max(out[k]??0, v); });
   return out.length ? out : null;
 }
 function ownEnv(run, A){
@@ -6618,7 +6618,7 @@ function dampLearn(car){
 function dampLearnFor(car, ents){ const e0=Array.isArray(ents)?ents[0]:ents; if (!e0) return null; const L=dampLearn(car); return L.eff[learnNorm(e0.path)]||null; }
 function dampLearnHTML(run){
   const L=dampLearn(run.carPath), sgn=(v,d=1)=>v==null||!Number.isFinite(v)?"–":`${v>=0?"+":"−"}${Math.abs(v).toFixed(d)}`, pc=v=>v==null?"–":Math.round(v*100)+"%";
-  if (!L.rows.length) return `<section><h2>What your damper changes did</h2><p style="margin:0" data-keep>Nothing learned yet in this car. Change one damper setting at a time, drive 5+ clean laps before and after at the same track, and this shows what the click did to each corner: time in bump, bump / rebound speed, big hits, how hard the dampers work, balance and lap time. The damper fixes then use it to pick how many clicks.</p><p class="muted" style="font-size:12px;margin:6px 0 0">Uses stints saved since 0.16.23 (recordings or the live feed with shock data).</p></section>`;
+  if (!L.rows.length) return `<section><h2>What your damper changes did</h2><p style="margin:0" data-keep>Nothing learned yet in this car. Change one damper setting at a time, drive about 8 minutes of clean laps (5 laps at most, 2 at long tracks) before and after at the same track, and this shows what the click did to each corner: time in bump, bump / rebound speed, big hits, how hard the dampers work, balance and lap time. The damper fixes then use it to pick how many clicks.</p><p class="muted" style="font-size:12px;margin:6px 0 0">Uses stints saved since 0.16.23 (recordings or the live feed with shock data).</p></section>`;
   const cell=(x,f,d)=>x&&x[f]!=null?sgn(f==="bt"||f==="hs"?x[f]*100:x[f], d):"–";
   const rows=L.rows.slice(-12).reverse().map(r=>{ const cs=["LF","RF","LR","RR"].filter(c=>r.d[c].from||Number.isFinite(r.d[c].h0));
     return `<tr><td style="white-space:nowrap">${new Date(r.b.date).toLocaleDateString()}<br><span class="muted">${esc(r.b.trackName||r.b.track||"")}</span></td><td style="font-size:11px">${r.ch.map(c=>esc(c.txt)).join("<br>")}${r.ch.length>1?`<br><span class="muted">(${r.ch.length} changes together: shown, not learned per click)</span>`:""}</td>
@@ -6628,7 +6628,7 @@ function dampLearnHTML(run){
   return `<section><h2>What your damper changes did <small>back-to-back stints at the same track in this car</small></h2>
     <div class="tablewrap" data-keep><table style="font-size:12px"><tr><th>Stint</th><th>Changed</th><th>Time in bump (pts)</th><th>Bump / rebound speed ratio</th><th>Big hits a lap</th><th>High-speed share (pts)</th><th>Balance</th><th>Lap time*</th></tr>${rows}</table></div>
     ${eff?`<p style="margin:8px 0 4px" data-keep><b>Learned per click</b> (only from stints where that was the only change):</p><ul style="margin:0 0 0 18px;line-height:1.6" data-keep>${eff}</ul>`:`<p class="muted" style="margin:8px 0 0" data-keep>No single-change pairs yet: changes made together can't be split, so make one damper change at a time to learn what each click does.</p>`}
-    <p class="muted" style="font-size:12px;margin:6px 0 0">Each row is the stint after the change against the one before, same car and track, 5+ clean laps each. *Lap time is corrected for the time you usually find from one stint to the next. Ratio above 1 = compresses faster than it extends.</p></section>`; }
+    <p class="muted" style="font-size:12px;margin:6px 0 0">Each row is the stint after the change against the one before, same car and track, about 8 minutes of clean laps each (2–5 laps by track length). *Lap time is corrected for the time you usually find from one stint to the next. Ratio above 1 = compresses faster than it extends.</p></section>`; }
 // ---------- anti-roll bars and springs: how the car will handle with other settings ----------
 // Roll-stiffness split: the share of the car's roll stiffness at the front decides where the weight goes in a corner
 // (more at the front = the front tyres work harder = more understeer). Springs come in at their real rates; the anti-roll
@@ -6716,7 +6716,7 @@ function arbHTML(run, A){
     <div class="stat"><div class="k">Track surface</div><div class="v sm">${X.surf}</div><div class="s">${X.surf==="bumpy"?"keep the bars soft: no stiffer than now":X.surf==="smooth"?"stiffer bars are fine for a steadier platform":"up to a little stiffer than now"}</div></div>
    </div>
    ${aimWhyHTML(run, A, X)}
-   ${(()=>{ if (!balanceReady(run,A)) return `<div class="sugg p2" style="margin:0 0 10px"><h3>Recommendation after ${MIN_LAPS} clean laps</h3><p style="margin:4px 0 0">${balanceWait(run,A)}</p>`;
+   ${(()=>{ if (!balanceReady(run,A)) return `<div class="sugg p2" style="margin:0 0 10px"><h3>Recommendation after ${minLaps(run)} clean laps</h3><p style="margin:4px 0 0">${balanceWait(run,A)}</p>`;
      // the final word is what Changes says (another rule, e.g. calming mid-corner slides, can decide the bars)
       const other=(run.sug||[]).map(s=>{ const o=s.opts.find(o=>!o.limit); return o && o.ch.some(c=>c.res && !c.res.same && /^(arb|rarb|farb)/i.test(c.e.key)) && !/^Anti-roll bars:/.test(s.title) ? {s, ch:o.ch.filter(c=>c.res && !c.res.same && /^(arb|rarb|farb)/i.test(c.e.key))} : null; }).filter(Boolean)[0];
       if (other) return `<div class="sugg p3" style="margin:0 0 10px"><h3>Recommendation: ${other.ch.map(c=>`${/front/i.test(c.e.path)?"front":"rear"} ARB <b>${esc(c.e.raw.trim())} → ${esc(c.res.raw)}</b>`).join(", ")}</h3>
@@ -6994,7 +6994,7 @@ function learnRecord(run, A, opts){
   run.learnedId=rec.id; learnStore.put(rec);
   // push to the team folder: every clean lap (GP's driving comparison) and, for long runs, the stint summary (endurance: fuel, lift and coast, tyre wear)
   // stints from the last week only, so a rescan doesn't flood the folder
-  if (TEAM.auto && TEAM.dir && !run.teamShared && !run.teamIbt && Date.now()-date < 7*864e5){ teamShare(run, A); if (rec.laps>=MIN_LAPS) teamPushStint(rec, myName(run)); }
+  if (TEAM.auto && TEAM.dir && !run.teamShared && !run.teamIbt && Date.now()-date < 7*864e5){ teamShare(run, A); if (rec.laps>=minLaps(rec)) teamPushStint(rec, myName(run)); }
   if (!dry && !run.teamIbt && Date.now()-date < 7*864e5) evShareStint(run, A, rec).catch(()=>{});
   if (!dry && !run.teamIbt && Date.now()-date < 2*864e5) teamHi({last:{car:run.carPath, carName:run.carName, track:learnTrackOf(run), trackName:((run.info.WeekendInfo||{}).TrackDisplayName)||"", at:date, laps:rec.laps, best:rec.best}, onTrack:null});
 }
@@ -7044,12 +7044,12 @@ function pooledStints(car){
   const ck=car+"|"+LEARN_VER; if (POOL_CACHE[ck]) return POOL_CACHE[ck];
   const all=Object.values(LEARN||{}).filter(r=>r.car===car && r.date>=LEARN_CUTOFF && Number.isFinite(r.med) && r.setup);
   const sig=r=>JSON.stringify(Object.keys(r.setup).sort().map(k=>[k,String(r.setup[k]).trim()]));
-  const out=all.filter(r=>r.laps>=MIN_LAPS), shorts=all.filter(r=>r.laps<MIN_LAPS).sort((a,b)=>a.date-b.date), member={};
+  const out=all.filter(r=>r.laps>=minLaps(r)), shorts=all.filter(r=>r.laps<minLaps(r)).sort((a,b)=>a.date-b.date), member={};
   const groups=[]; for (const r of shorts){ const day=new Date(r.date).toDateString(), s=sig(r);
     const g=groups.find(g=>g.track===r.track && g.sig===s && g.day===day && !!g.wet===!!r.wet && r.date-g.last<=2.5*3600e3
       && (!Number.isFinite(r.trackT)||!Number.isFinite(g.T)||Math.abs(r.trackT-g.T)<=3) && (!Number.isFinite(r.tod)||!Number.isFinite(g.tod)||Math.abs(r.tod-g.tod)<=1.5));
     if (g){ g.L.push(r); g.last=r.date; } else groups.push({track:r.track, sig:s, day, wet:r.wet, last:r.date, T:r.trackT, tod:r.tod, L:[r]}); }
-  for (const g of groups){ const L=g.L, n=L.reduce((a,r)=>a+r.laps,0); if (L.length<2 || n<MIN_LAPS) { out.push(...L); continue; }
+  for (const g of groups){ const L=g.L, n=L.reduce((a,r)=>a+r.laps,0); if (L.length<2 || n<minLaps(L[0])) { out.push(...L); continue; }
     const w=(f)=>{ let s=0,W=0; for (const r of L){ const v=f(r); if (Number.isFinite(v)){ s+=v*r.laps; W+=r.laps; } } return W?+(s/W).toFixed(3):null; };
     const T=L.map(r=>r.trackT).filter(Number.isFinite), base=L.reduce((a,b)=>b.laps>a.laps?b:a);
     const P=Object.assign({}, base, {id:"pool|"+L.map(r=>r.id).join("+"), pooled:true, from:L.map(r=>r.id), laps:n, date:L[0].date, best:Math.min(...L.map(r=>r.best).filter(Number.isFinite)),
@@ -7059,16 +7059,25 @@ function pooledStints(car){
   out.sort((a,b)=>a.date-b.date); out.member=member;
   return POOL_CACHE[ck]=out; }
 const poolNote = P => `combined: ${P.from.length} short stints, same setup${P.Trange?`, track ${Math.round(P.Trange[0])}${P.Trange[1]-P.Trange[0]>=0.5?`–${Math.round(P.Trange[1])}`:""}°C`:""}, ${P.laps} laps`;
+// long tracks (laps over 3 minutes): pace from each sector's typical time, added up, so one bad sector on one lap
+// (a mistake, a slow car) doesn't move the whole comparison. Short tracks keep the typical lap time.
+function sectorPace(a, b){
+  const rowsOf=r=>{ const ids=r.from||[r.id]; return ids.flatMap(id=>(typeof LROWS!=="undefined"&&LROWS[id]) || (LEARN&&LEARN[id]&&LEARN[id].lapRows) || (id===r.id&&r.lapRows) || []).filter(x=>x && x.clean && !x.odd && Array.isArray(x.sectors) && x.sectors.length>=2); };
+  const A=rowsOf(a), B=rowsOf(b); if (A.length<2 || B.length<2) return null; const n=A[0].sectors.length;
+  if (!A.every(x=>x.sectors.length===n) || !B.every(x=>x.sectors.length===n)) return null;
+  let d=0; for (let i=0;i<n;i++) d+=median(B.map(x=>x.sectors[i]))-median(A.map(x=>x.sectors[i])); return Number.isFinite(d)?d:null; }
 function learnModel(car){
-  const ck=car+"|"+LEARN_VER; if (LEARN_CACHE[ck]) return LEARN_CACHE[ck];
+  const ck=car+"|"+LEARN_VER+"|"+(typeof MODEL_VER!=="undefined"?MODEL_VER:0); if (LEARN_CACHE[ck]) return LEARN_CACHE[ck];   // MODEL_VER: stored laps (sectors) finished loading
   const by={}; for (const r of pooledStints(car)) if (r.laps>=2 && r.med>0) (by[r.track]=by[r.track]||[]).push(r);   // short same-setup stints come in combined
   const pairs=[], same=[];
   for (const all of Object.values(by)){ all.sort((a,b)=>a.date-b.date);
-    const list = all.filter(r=>r.laps>=MIN_LAPS);   // learn only from stints of 5+ clean laps: shorter ones are listed but not compared
+    const list = all.filter(r=>r.laps>=minLaps(r));
+    try { const long=list.filter(r=>r.med>180 && !r.lapRows && !(r.from)); if (long.length) lapRowsFor(long); } catch(e){}   // long tracks compare by sector: load their stored laps   // learn only from stints of 5+ clean laps: shorter ones are listed but not compared
     for (let i=1;i<list.length;i++){ const a=list[i-1], b=list[i];
       if (b.date-a.date > 21*864e5) continue;                                     // weeks apart: different patch / conditions
       const ch=learnDiff(a.setup,b.setup), dT=(a.trackT!=null&&b.trackT!=null)? b.trackT-a.trackT : null;
-      const p={a, b, ch, dPace:b.med-a.med, dT, dBal:{entry:dBal(a,b,"entry"), mid:dBal(a,b,"mid"), exit:dBal(a,b,"exit")}, dSlides:(b.slides??0)-(a.slides??0), dSd:b.sd-a.sd};
+      const sp=Math.max(a.med,b.med)>180 ? sectorPace(a,b) : null;
+      const p={a, b, ch, dPace:sp!=null?sp:b.med-a.med, bySector:sp!=null, dT, dBal:{entry:dBal(a,b,"entry"), mid:dBal(a,b,"mid"), exit:dBal(a,b,"exit")}, dSlides:(b.slides??0)-(a.slides??0), dSd:b.sd-a.sd};
       (ch.length? pairs : same).push(p); } }
   // how much faster you get from one stint to the next with NO setup change (track rubbering in, you learning the track)
   const sp=same.filter(p=>p.dT==null || Math.abs(p.dT)<=6).map(p=>p.dPace).sort((x,y)=>x-y);
@@ -7130,7 +7139,15 @@ function learnAnnotate(run, sug){
   sug.sort((a,b)=>b.pr-a.pr);
 }
 // ---------- check before changing again: at least 5 clean laps, and never "one more step" on a change you haven't tested yet ----------
-const MIN_LAPS = 5;
+const MIN_LAPS = 5;   // the most laps ever needed; see minLaps
+const BASE_SECS = 480; // about 8 minutes of clean laps makes a baseline
+function lapSecsOf(x){ if (typeof x==="number") return x; if (!x) return NaN;
+  if (x.A && x.A.best && Number.isFinite(x.A.best.time)) return x.A.best.time;          // a run
+  if (Number.isFinite(x.med) && x.med>0) return x.med;                                  // a stored stint
+  if (x.best && Number.isFinite(x.best.time)) return x.best.time; if (Number.isFinite(x.best)) return x.best;
+  return NaN; }
+// clean laps needed for a baseline at this track: ~8 minutes, at least 2 laps, at most 5
+function minLaps(x){ const t=lapSecsOf(x); return Number.isFinite(t) && t>20 ? Math.min(MIN_LAPS, Math.max(2, Math.ceil(BASE_SECS/t))) : MIN_LAPS; }
 function learnPrev(run, A){   // your previous stint in this car at this track (from the history)
   if (!LEARN) return null; const trk=learnTrackOf(run), me=`${run.carPath}|${trk}|${A.best.time.toFixed(3)}`;
   const fm=String(run.name||"").match(/(\d{4})-(\d\d)-(\d\d) (\d\d)-(\d\d)-(\d\d)/), when=fm? new Date(+fm[1],fm[2]-1,+fm[3],+fm[4],+fm[5],+fm[6]).getTime() : Date.now();
@@ -7145,8 +7162,8 @@ function balanceLaps(run, A){
   const sig=run.sig||(run.sig=setupSig(run)); run.repN = A.rep.length;
   return runs.filter(r=>r.live && r.gen===run.gen && r.carPath===run.carPath && (r.sig||(r.sig=setupSig(r)))===sig).reduce((a,r)=>a+(r===run ? A.rep.length : (r.repN||0)), 0);
 }
-const balanceReady = (run, A) => balanceLaps(run, A) >= MIN_LAPS;
-const balanceWait = (run, A) => `Balance is judged after ${MIN_LAPS} clean laps on this setup: ${balanceLaps(run,A)} so far. Until then these numbers are only a first read, and no balance or anti-roll bar change is suggested.`;
+const balanceReady = (run, A) => balanceLaps(run, A) >= minLaps(run);
+const balanceWait = (run, A) => `Balance is judged after ${minLaps(run)} clean laps on this setup: ${balanceLaps(run,A)} so far. Until then these numbers are only a first read, and no balance or anti-roll bar change is suggested.`;
 function sessionLaps(run, A){
   run.repN = A.rep.length; A.sessFrom=[];
   try { const free=/InCarAdjustments|InCarDials|BrakePressureBias|TractionControl|ABSsetting|DashDisplay|StartingPressure|ColdPressure|FuelLevel/i;
@@ -7190,7 +7207,7 @@ function guardSug(run, A, sug){
   // balance (and the anti-roll bars, which follow from it) only after 5 clean laps on this setup
   if (!balanceReady(run, A)) for (let i=sug.length-1;i>=0;i--) if (sug[i].area==="Balance") sug.splice(i,1);
   for (const s of sug){ if (s.area==="Fuel" || s.area==="Qualifying") continue;
-    if (sess<MIN_LAPS){ s.early=true; s.conf="low"; }   // 5 clean laps once per session; after that every clean lap counts
+    if (sess<minLaps(run)){ s.early=true; s.conf="low"; }   // 5 clean laps once per session; after that every clean lap counts
     for (const o of s.opts){ if (o.limit) continue;
       for (const c of o.ch){ if (!c.res || c.res.same) continue; const k=c.e.key.toLowerCase();
         // changed in the car during this run: one clean lap on the new value before judging it again
@@ -7205,7 +7222,7 @@ function guardSug(run, A, sug){
 }
 // your style: the balance you're fastest with in this car (across tracks)
 function learnStyle(car){
-  const L=Object.values(LEARN||{}).filter(r=>r.car===car && r.date>=LEARN_CUTOFF && r.bal && r.bal.mid!=null && r.laps>=MIN_LAPS); if (L.length<6) return {n:L.length};
+  const L=Object.values(LEARN||{}).filter(r=>r.car===car && r.date>=LEARN_CUTOFF && r.bal && r.bal.mid!=null && r.laps>=minLaps(r)); if (L.length<6) return {n:L.length};
   const best={}; for (const r of L) best[r.track]=Math.min(best[r.track]||1e9, r.med);
   const B={loose:[], neutral:[], push:[]};
   for (const r of L){ const u=(r.bal.mid + (r.bal.entry??r.bal.mid))/2; B[u<-0.4?"loose":u>0.7?"push":"neutral"].push((r.med/best[r.track]-1)*100); }
@@ -7238,7 +7255,7 @@ function learnHTML(run){
   <section><h2>Stints at this track <small>newest first</small></h2>${list.length ? `<div class="tablewrap"><table><tr><th>When</th><th>Session</th><th>Laps</th><th>Best</th><th>Typical lap</th><th>Spread</th><th>Entry / mid / exit</th><th>Track</th><th>Setup changes from the stint before</th><th>Lap time change</th></tr>
     ${list.map(r=>{ const p=prevOf(r); return `<tr${r.pooled?' style="background:rgba(217,154,43,.08)"':""}><td style="white-space:nowrap">${dt(r.date)}${r.pooled?` <span class="tag" title="${esc(poolNote(r))}">combined</span>`:r.live?"":` <span class="tag">ibt</span>`}</td><td>${esc(r.session||"")}${r.pooled?`<div class="muted" style="font-size:11px">${esc(poolNote(r))}: learning from laps of stints that were each too short</div>`:""}</td><td>${r.laps}${r.pooled?"ᶜ":""}</td><td>${fmtTime(r.best)}</td><td>${fmtTime(r.med)}</td><td>±${fmt(r.sd,2)} s</td>
       <td>${bw(r.bal&&r.bal.entry)} / ${bw(r.bal&&r.bal.mid)} / ${bw(r.bal&&r.bal.exit)}</td><td>${r.trackT!=null?Math.round(r.trackT)+"°C":"–"}</td>
-      <td style="font-size:12px">${r.laps<MIN_LAPS ? `<span class="muted">under ${MIN_LAPS} clean laps: too short to learn from</span>` : p ? (p.ch.length ? p.ch.map(c=>esc(c.txt)).join("<br>") : `<span class="muted">no change</span>`) : `<span class="muted">first stint of 5+ laps</span>`}</td>
+      <td style="font-size:12px">${r.laps<minLaps(r) ? `<span class="muted">under ${minLaps(run)} clean laps: too short to learn from</span>` : p ? (p.ch.length ? p.ch.map(c=>esc(c.txt)).join("<br>") : `<span class="muted">no change</span>`) : `<span class="muted">first stint of 5+ laps</span>`}</td>
       <td>${p ? (p.ch.length ? sgnS(p.adj) + (p.hot?` <span class="muted" style="font-size:11px">temp ${p.dT>0?"+":""}${Math.round(p.dT)}°C</span>`:"") : sgnS(p.dPace)) : "–"}</td></tr>`; }).join("")}</table></div>` : `<p class="muted">Nothing yet.</p>`}
   </section>
   <section><h2>What each change did for you <small>this car, all tracks · lap time change after taking off your normal stint-to-stint gain</small></h2>
@@ -8092,7 +8109,7 @@ function hannaEventHTML(run, B, LT){
 function hannaHTML(run, A){
   const di=run.info.DriverInfo||{}, tank=(parseFloat(di.DriverCarFuelMaxLtr)||0)*(parseFloat(di.DriverCarMaxFuelPct)||1);
   const burn=A.fuelPerLap, lapT=A.lapMed, mins=RACE.type==="qual"?NaN:RACE.minutes;
-  const M = LEARN ? learnModel(run.carPath) : null, hist=M ? (M.by[learnTrackOf(run)]||[]).filter(r=>r.fuel>0 && r.laps>=MIN_LAPS) : [];
+  const M = LEARN ? learnModel(run.carPath) : null, hist=M ? (M.by[learnTrackOf(run)]||[]).filter(r=>r.fuel>0 && r.laps>=minLaps(r)) : [];
   const memFuel = hist.length ? median(hist.map(r=>r.fuel)) : NaN, memLap = hist.length ? median(hist.map(r=>r.med)) : NaN;
   const B = Number.isFinite(burn) ? burn : memFuel, LT = Number.isFinite(lapT) ? lapT : memLap;
   const laps = Number.isFinite(mins) && LT>0 ? Math.floor(mins*60/LT)+1 : NaN;         // timed race: laps until the flag + the lap you're on
@@ -8266,7 +8283,7 @@ async function teamPull(){
         const di=r.info.DriverInfo||{}, me=(di.Drivers||[]).find(d=>+d.CarIdx===+di.DriverCarIdx)||{}, who=me.UserName||"teammate";
         const mine=(runs.find(x=>!x.team)||{}), myN=(TEAM.driver||((mine.info&&((mine.info.DriverInfo||{}).Drivers||[]).find(d=>+d.CarIdx===+(mine.info.DriverInfo||{}).DriverCarIdx))||{}).UserName||"").toLowerCase();
         if (!A.error && who.toLowerCase()!==myN){ r.teamIbt=true; await teamShare(r, A, false, who);   // their clean laps, for GP to learn from
-          const rec=learnRecord(r, A, {dry:true}); if (rec && rec.laps>=MIN_LAPS) await teamPushStint(rec, who); }   // and a long run's summary, for the endurance test
+          const rec=learnRecord(r, A, {dry:true}); if (rec && rec.laps>=minLaps(rec)) await teamPushStint(rec, who); }   // and a long run's summary, for the endurance test
       } catch(e){}
       done[f.rel+"|"+f.size]=1; try { localStorage.setItem("se.teamIbt2", JSON.stringify(done)); } catch(e){}
       await new Promise(r=>setTimeout(r,50)); }
@@ -8340,12 +8357,12 @@ function liftCoastOf(run, A){
 function teamEnduHTML(run, A){
   if (!window.se || !window.se.teamList || !TEAM.dir) return "";
   const trk=learnTrackOf(run), mine=liftCoastOf(run, A), secs=cornerSections(run, A);
-  const T=TEAMSTINTS.filter(r=>r.track===trk && r.car===run.carPath && r.laps>=MIN_LAPS);
+  const T=TEAMSTINTS.filter(r=>r.track===trk && r.car===run.carPath && r.laps>=minLaps(r));
   const tn=p=>{ let k=-1, bd=0.02; secs.forEach((s,i)=>{ const d=Math.abs(s.b[0]-p); if (d<bd){ bd=d; k=i; } }); return k>=0?`T${k+1}`:null; };
-  if (!T.length) return `<section><h2>Lift and coast · tyre wear vs your teammates</h2><p class="muted">No teammate long runs (${MIN_LAPS}+ clean laps) in this car at this track in the team yet. Each of you shares them automatically after a stint.</p></section>`;
+  if (!T.length) return `<section><h2>Lift and coast · tyre wear vs your teammates</h2><p class="muted">No teammate long runs (${minLaps(run)}+ clean laps) in this car at this track in the team yet. Each of you shares them automatically after a stint.</p></section>`;
   // one line per teammate: their longest recent run here
   const by={}; for (const r of T) (by[r.driver]=by[r.driver]||[]).push(r);
-  const mineRec=(()=>{ const L=Object.values(LEARN||{}).filter(r=>r.car===run.carPath && r.track===trk && r.laps>=MIN_LAPS && r.date>=LEARN_CUTOFF); return L.length ? L.reduce((a,b)=>b.laps>a.laps||(b.laps===a.laps&&b.date>a.date)?b:a) : null; })();
+  const mineRec=(()=>{ const L=Object.values(LEARN||{}).filter(r=>r.car===run.carPath && r.track===trk && r.laps>=minLaps(r) && r.date>=LEARN_CUTOFF); return L.length ? L.reduce((a,b)=>b.laps>a.laps||(b.laps===a.laps&&b.date>a.date)?b:a) : null; })();
   const meRow={driver:"You (this stint)", laps:A.rep.length, med:median(A.rep.map(l=>l.time)), fuel:A.fuelPerLap, deg:(mineRec&&run.learnedId===mineRec.id)?mineRec.deg:NaN,
     wearF:A.wear&&A.wear.t.LF&&A.wear.t.RF?Math.max(A.wear.t.LF.perLap,A.wear.t.RF.perLap):NaN, wearR:A.wear&&A.wear.t.LR&&A.wear.t.RR?Math.max(A.wear.t.LR.perLap,A.wear.t.RR.perLap):NaN, lc:mine, trackT:parseFloat((run.info.WeekendInfo||{}).TrackSurfaceTemp), me:true};
   if (!Number.isFinite(meRow.deg)){ const S=A.rep.slice().sort((a,b)=>a.lap-b.lap); if (S.length>=5){ const c=fitLS(S.map(l=>[l.lap]), S.map(l=>l.time)); if (c) meRow.deg=c[1]; } }
@@ -8360,7 +8377,7 @@ function teamEnduHTML(run, A){
       if (d>0.3) t.push(`${w} lifts ${Math.round(y.liftM-x.z.liftM)} m earlier and coasts ${d.toFixed(1)} s longer${Number.isFinite(FPS)?` (≈${(d*FPS).toFixed(3)} L a lap)`:""}`);
       else if (d<-0.3) t.push(`you coast ${(-d).toFixed(1)} s longer than ${w}`); });
     return t.join("; "); };
-  return `<section><h2>Lift and coast · tyre wear vs your teammates <small>your stint against each teammate's longest run here (${MIN_LAPS}+ clean laps), from the team</small></h2>
+  return `<section><h2>Lift and coast · tyre wear vs your teammates <small>your stint against each teammate's longest run here (${minLaps(run)}+ clean laps), from the team</small></h2>
    <div class="tablewrap"><table><tr><th>Driver</th><th>Run</th><th>Typical lap</th><th>Lap time drop</th><th>Fuel / lap</th><th>Coasting / lap</th><th>Tyre wear / lap F · R</th><th>Laps to 70% tread</th><th>Track</th></tr>
     ${rowsAll.map(r=>{ const wm=Math.max(r.wearF||0,r.wearR||0), life=wm>0?Math.floor(30/wm):NaN;
       return `<tr style="${r.me?"background:rgba(80,140,255,.10)":""}"><td><b>${esc(r.driver)}</b>${r.date&&!r.me?` <span class="muted">${new Date(r.date).toLocaleDateString()}</span>`:""}</td><td>${r.laps} laps${r.n>1?` <span class="muted">(${r.n} runs)</span>`:""}</td><td>${fmtTime(r.med)}</td>
@@ -8488,7 +8505,7 @@ const SM_DERIVED=/(^|\.)(CenterFrontSplitterHeight|FWtdist|CrossWeight|NoseWeigh
 function smVals(setup){ const o={}; for (const [p,raw] of Object.entries(setup||{})){ const v=learnNum(raw); if (!Number.isFinite(v)) continue; const k=learnNorm(p); if (SM_DERIVED.test(k)) continue; (o[k]=o[k]||[]).push(v); } for (const k in o) o[k]=mean(o[k]); return o; }
 function setupModel(car){
   const ck=car+"|"+LEARN_VER; if (SM_CACHE[ck]!==undefined) return SM_CACHE[ck];
-  let R=pooledStints(car).filter(r=>r.laps>=MIN_LAPS && Number.isFinite(r.med) && r.setup && r.bal && !r.wet);   // dry stints (the wet has its own balance); short same-setup stints combined
+  let R=pooledStints(car).filter(r=>r.laps>=minLaps(r) && Number.isFinite(r.med) && r.setup && r.bal && !r.wet);   // dry stints (the wet has its own balance); short same-setup stints combined
   if (R.length<4) return SM_CACHE[ck]=null;
   const V=R.map(r=>smVals(r.setup));
   const keys=[...new Set(V.flatMap(o=>Object.keys(o)))].filter(k=>{ const v=V.map(o=>o[k]).filter(Number.isFinite); return v.length>=R.length*0.8 && new Set(v.map(x=>+x.toFixed(4))).size>=2; });
@@ -8522,7 +8539,7 @@ function setupModel(car){
   return SM_CACHE[ck]={n:rows.length, info, cols:F.cols, eff:F.out, odd:odd.map(i=>R[i]), R}; }
 function setupModelHTML(run){
   const M=setupModel(run.carPath);
-  if (!M) return `<section><h2>What each setting does on this car <small>all your stints at once</small></h2><p class="muted">Needs 4+ stints of ${MIN_LAPS}+ clean laps in this car (at tracks you've driven at least twice). Every stint you drive is added.</p></section>`;
+  if (!M) return `<section><h2>What each setting does on this car <small>all your stints at once</small></h2><p class="muted">Needs 4+ stints of ${minLaps(run)}+ clean laps in this car (at tracks you've driven at least twice). Every stint you drive is added.</p></section>`;
   const E=M.eff, trkMed=median(M.R.filter(r=>r.track===learnTrackOf(run)).map(r=>r.med)), lapS=Number.isFinite(trkMed)?trkMed:median(M.R.map(r=>r.med));
   const cell=(t,j,k=1)=>{ const e=E[t]; if (!e) return "–"; const b=e.b[j], s=e.se[j], sure=Math.abs(b)>2*s; if (t==="pace"){ const bs=b*lapS/100, ss=s*lapS/100; return `<span class="${sure?(bs<0?"ok":"warn"):"muted"}">${bs>=0?"+":"−"}${Math.abs(bs).toFixed(2)} s</span> <span class="muted" style="font-size:11px">±${ss.toFixed(2)}</span>`; }
     return `<span style="${sure?`color:${b>0?"#4a8fd8":"#e8803a"};font-weight:600`:""}" class="${sure?"":"muted"}">${b>=0?"+":"−"}${Math.abs(b).toFixed(k===1?2:1)}°</span> <span class="muted" style="font-size:11px">±${s.toFixed(2)}</span>`; };
@@ -8566,11 +8583,11 @@ function settingHistoryHTML(run){
    <h3 style="margin:10px 0 4px">Stint by stint</h3>
    <div class="tablewrap"><table style="font-size:12px"><tr><th>When</th><th>Track</th><th>${esc(learnLabel(k))}</th><th>Laps</th><th>Typical</th><th>vs best stint there</th><th>Entry · mid · exit</th>${tyreKey?`<th>Inner − outer</th><th>Middle − edges</th><th>Hot pressure</th>`:""}<th>Track temp</th><th>Also changed (vs the stint before there)</th></tr>
     ${recs.filter(r=>Number.isFinite(val(r))).map(r=>{ const t=tread(r), p=prevAt(r), ch=p?learnDiff(p.setup,r.setup).filter(c=>c.n!==k):null, b=r.bal||{};
-      return `<tr${r.id===run.learnedId?' style="background:rgba(80,140,255,.12)"':""}><td style="white-space:nowrap">${dt(r.date)}</td><td>${esc(r.trackName||r.track)}</td><td><b>${esc(raw(r))}</b></td><td>${r.laps}${r.laps<MIN_LAPS?"*":""}</td><td>${fmtTime(r.med)}</td>
+      return `<tr${r.id===run.learnedId?' style="background:rgba(80,140,255,.12)"':""}><td style="white-space:nowrap">${dt(r.date)}</td><td>${esc(r.trackName||r.track)}</td><td><b>${esc(raw(r))}</b></td><td>${r.laps}${r.laps<minLaps(r)?"*":""}</td><td>${fmtTime(r.med)}</td>
        <td>${Number.isFinite(r.med)?(r.med-trkMed[r.track]<0.005?`<span class="ok">best</span>`:`+${(r.med-trkMed[r.track]).toFixed(2)} s`):"–"}</td><td style="white-space:nowrap">${bc(b.entry)} · ${bc(b.mid)} · ${bc(b.exit)}</td>
        ${tyreKey?`<td>${t?fmt(t.io,1)+"°":"–"}</td><td>${t?fmt(t.me,1)+"°":"–"}</td><td>${t&&Number.isFinite(t.p)?fmt(t.p,0):"–"}</td>`:""}<td>${Number.isFinite(r.trackT)?Math.round(r.trackT)+"°":"–"}</td>
        <td style="min-width:180px">${ch===null?'<span class="muted">first there</span>':ch.length?esc(ch.map(c=>c.txt).join("; ")):'<span class="muted">nothing else</span>'}</td></tr>`; }).join("")}</table></div>
-   <p class="muted" style="font-size:12px">Lap time is the typical (median) clean lap against your best stint at the same track, so different tracks can sit in one table. "Also changed" shows what else was different from the stint before at that track: if something else changed too, the lap time and balance aren't down to this setting alone (the model line above separates them). ${tyreKey?"Inner − outer: a few degrees hotter inside is the usual camber target; middle − edges near zero means the pressure suits the tyre. ":""}Tread temperatures are stored from 0.14.3 on (older stints get them when their recordings are re-read). * under ${MIN_LAPS} clean laps.</p></section>`;
+   <p class="muted" style="font-size:12px">Lap time is the typical (median) clean lap against your best stint at the same track, so different tracks can sit in one table. "Also changed" shows what else was different from the stint before at that track: if something else changed too, the lap time and balance aren't down to this setting alone (the model line above separates them). ${tyreKey?"Inner − outer: a few degrees hotter inside is the usual camber target; middle − edges near zero means the pressure suits the tyre. ":""}Tread temperatures are stored from 0.14.3 on (older stints get them when their recordings are re-read). * under ${minLaps(run)} clean laps.</p></section>`;
 }
 // ================= cross-track car models: what this car does everywhere, applied to the track you're at =================
 // fit y = intercept + X·b on centred data (Bayesian ridge with loose priors), so every effect comes with its ±
@@ -9269,16 +9286,16 @@ function testNextHTML(run, A){
   return `<section><h2>What to test next <small>the change that teaches the most, ${issue?`with the car ${issue.v>US_PUSH?"pushing":issue.v<US_LOOSE?"loose":"near neutral"} at ${issue.k}`:""}</small></h2>
    ${cand.length?`<ol style="margin:4px 0 6px 18px">${cand.map(c=>`<li><b>${esc(c.label)}</b>: its effect on ${t} balance is known only to ±${c.se.toFixed(2)}° per step${Number.isFinite(c.sp)?` and on lap time to ±${c.sp.toFixed(2)} s`:""}. One step${Number.isFinite(c.b)&&Math.abs(c.b)>0.05?` (it looks like ${c.b>0?"+":"−"}${Math.abs(c.b).toFixed(2)}° each)`:""} and 5 clean laps will pin it down.</li>`).join("")}</ol>`:""}
    ${never.length?`<p style="margin:4px 0">Never changed on this car (so nothing is known about them yet): ${never.map(esc).join(", ")}.</p>`:""}
-   <p class="muted" style="font-size:12px">Change only one thing per stint, keep everything else the same, and drive at least ${MIN_LAPS} clean laps. The model splits changes made together, but one at a time is the quickest way to learn a car. The ± shrinks with every stint that varies a setting.</p></section>`;
+   <p class="muted" style="font-size:12px">Change only one thing per stint, keep everything else the same, and drive at least ${minLaps(run)} clean laps. The model splits changes made together, but one at a time is the quickest way to learn a car. The ± shrinks with every stint that varies a setting.</p></section>`;
 }
 // --- 9) starting setup at a track you haven't driven much: your best setup at the most similar track ---
 function similarSetupHTML(run, A){
-  if (!LEARN || !A || A.error) return ""; const trk=learnTrackOf(run), here=Object.values(LEARN).filter(r=>r.car===run.carPath && r.track===trk && r.laps>=MIN_LAPS && r.date>=LEARN_CUTOFF);
+  if (!LEARN || !A || A.error) return ""; const trk=learnTrackOf(run), here=Object.values(LEARN).filter(r=>r.car===run.carPath && r.track===trk && r.laps>=minLaps(r) && r.date>=LEARN_CUTOFF);
   if (here.length>=3) return "";
   let P; try { P=trackProfile(run,A); } catch(e){ return ""; }
   const vec=p=>{ const w=p.w||{}, s=Object.values(w).reduce((a,b)=>a+b,0)||1; return [...["straight","slow","fast","braking","traction","kerbs"].map(k=>(w[k]||0)/s), (p.vmax||250)/300]; };
   const me=vec({w:P.w, vmax:P.vmax}), by={};
-  for (const r of Object.values(LEARN)) if (r.car===run.carPath && r.track!==trk && r.prof && r.laps>=MIN_LAPS && r.date>=LEARN_CUTOFF) (by[r.track]=by[r.track]||[]).push(r);
+  for (const r of Object.values(LEARN)) if (r.car===run.carPath && r.track!==trk && r.prof && r.laps>=minLaps(r) && r.date>=LEARN_CUTOFF) (by[r.track]=by[r.track]||[]).push(r);
   const C=Object.values(by).map(L=>{ const d=Math.sqrt(vec(L[0].prof).reduce((a,v,i)=>a+(v-me[i])**2,0)); const best=L.reduce((a,b)=>b.med<a.med?b:a); return {L, d, best, name:L[0].trackName}; }).sort((a,b)=>a.d-b.d);
   if (!C.length) return `<section><h2>Starting setup <small>for a track you haven't driven much</small></h2><p class="muted">Once you've driven this car at other tracks (from this version on), I'll suggest the setup from the most similar one here.</p></section>`;
   const top=C[0], cur={}; for (const e of run.setupFlat) if (!LEARN_SKIP.test(e.path)) cur[e.path.replace(/^CarSetup\./,"")]=e.raw.trim();
@@ -9309,7 +9326,7 @@ function startSetup(car, track){
   const all=Object.values(LEARN).filter(r=>r.car===car && r.date>=LEARN_CUTOFF);
   const hereAny=ssTargetRecs(track), trackId=track.id || (hereAny[0]&&hereAny[0].track) || null, tname=track.name || (hereAny.find(r=>r.trackName)||{}).trackName || trackId || "";
   const isHere=r=>trackId ? r.track===trackId : hereAny.includes(r);
-  const dryOK=r=>!r.wet && r.laps>=MIN_LAPS && r.setup && Number.isFinite(r.med);
+  const dryOK=r=>!r.wet && r.laps>=minLaps(r) && r.setup && Number.isFinite(r.med);
   // the track's character: measured from your laps here (any car), or the general estimate for a track you haven't driven
   const measW=L=>{ const P=L.filter(r=>r.prof&&r.prof.w); if (!P.length) return null; const w={}; for (const k of SS_KEYS) w[k]=median(P.map(r=>r.prof.w[k]).filter(Number.isFinite)); return SS_KEYS.every(k=>Number.isFinite(w[k]))?w:null; };
   const estW=name=>{ const T=TRACK_CHAR.find(([re])=>re.test(ssNorm(name))||re.test(name)); return T?T[1]:null; };
@@ -9411,7 +9428,7 @@ function startSetup(car, track){
   const tank=median(all.map(r=>r.tankL).filter(v=>v>0));
   // what to check on the first laps
   const check=["Drive 2–3 laps, then look at Aero → ride height at speed: the platform model is checked against the real thing.",
-    "The balance after 5 clean laps (Balance tab) before changing the bars: the first laps are you learning the track.",
+    "The balance after about 8 minutes of clean laps (Balance tab) before changing the bars: the first laps are you learning the track.",
     "Hot pressures after 3–4 laps against your window.",
     ...(Number.isFinite(tVmax)||vT?[`Gearing: top gear should just reach the end of the longest straight${Number.isFinite(tVmax)?` (${Math.round(tVmax)} km/h measured)`:""}.`]:["Gearing: unknown top speed here, check top gear on the longest straight."]),
     ...(rule?[rule.note]:[])];
@@ -9421,7 +9438,7 @@ function startSetup(car, track){
 function startSetupHTML(car, track, run){
   const X=startSetup(car, track); if (!X) return "";
   const cn=(Object.values(LEARN||{}).find(r=>r.car===car&&r.carName)||{}).carName||car;
-  if (!X.rows.length) return `<p class="muted">${X.none==="track"?`I don't know ${esc(X.tname||"this track")}'s character yet: drive a few laps there in any car and it's measured.`:`No dry stints of ${MIN_LAPS}+ clean laps in the ${esc(cn)} yet: the starting setup is built from your best setups at other tracks.`}</p>`;
+  if (!X.rows.length) return `<p class="muted">${X.none==="track"?`I don't know ${esc(X.tname||"this track")}'s character yet: drive a few laps there in any car and it's measured.`:`No dry stints of ${minLaps(run)}+ clean laps in the ${esc(cn)} yet: the starting setup is built from your best setups at other tracks.`}</p>`;
   const cur={}; if (run) for (const e of run.setupFlat) if (!LEARN_SKIP.test(e.path)) cur[e.path.replace(/^CarSetup\./,"")]=e.raw.trim();
   // left and right together when they're the same
   const G={}; for (const [k,o] of X.rows){ const n=learnNorm(k); (G[n]=G[n]||{n, label:learnLabel(k), keys:[], o}).keys.push(k); }
@@ -9759,7 +9776,7 @@ function strategy(run, A, S, who){
 function strategyHTML(run, A, S){
   const X=strategy(run,A,S); if (!X) return "";
   const best=X.plans[0], seen=new Set(), list=X.plans.filter(p=>{ const k=p.stops+"|"+p.every; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0,6);
-  const drv=[{driver:"You", med:X.lap, fuel:X.fuel}, ...(typeof TEAMSTINTS!=="undefined"?TEAMSTINTS:[]).filter(r=>r.car===run.carPath && r.track===learnTrackOf(run) && r.laps>=MIN_LAPS)
+  const drv=[{driver:"You", med:X.lap, fuel:X.fuel}, ...(typeof TEAMSTINTS!=="undefined"?TEAMSTINTS:[]).filter(r=>r.car===run.carPath && r.track===learnTrackOf(run) && r.laps>=minLaps(r))
     .reduce((a,r)=>{ const o=a.find(x=>x.driver===r.driver); if (!o) a.push({driver:r.driver, med:r.med, fuel:r.fuel, sd:r.sd}); else if (r.med<o.med) Object.assign(o,{med:r.med, fuel:r.fuel, sd:r.sd}); return a; }, [])];
   const D=drv.map(d=>{ const s=strategy(run,A,S,d); return {...d, laps:s?s.plans[0].laps:NaN, plan:s?s.plans[0]:null}; });
   return `<section><h2>Race strategy <small>${X.mins} minutes · every plan simulated lap by lap</small></h2>
@@ -9803,8 +9820,8 @@ function raceTempsHTML(run, A, S){
 // stint length = tank ÷ fuel per lap; each stop costs the pit-lane time loss (editable). Laps in the race decide it, then the gap.
 function enduranceTestHTML(run, A, S){
   const trk=learnTrackOf(run), mins=+RACE.minutes||60, R=mins*60, pit=+RACE.pitLoss||60;
-  const by={}; for (const r of Object.values(LEARN||{})) if (r.track===trk && r.laps>=MIN_LAPS && Number.isFinite(r.med) && r.date>=LEARN_CUTOFF) (by[r.car]=by[r.car]||[]).push(r);
-  for (const r of TEAMSTINTS) if (r.track===trk && r.laps>=MIN_LAPS && Number.isFinite(r.med)) (by[r.car+"|"+r.driver]=by[r.car+"|"+r.driver]||[]).push(r);   // teammates' long runs (team folder), one line per car + driver
+  const by={}; for (const r of Object.values(LEARN||{})) if (r.track===trk && r.laps>=minLaps(r) && Number.isFinite(r.med) && r.date>=LEARN_CUTOFF) (by[r.car]=by[r.car]||[]).push(r);
+  for (const r of TEAMSTINTS) if (r.track===trk && r.laps>=minLaps(r) && Number.isFinite(r.med)) (by[r.car+"|"+r.driver]=by[r.car+"|"+r.driver]||[]).push(r);   // teammates' long runs (team folder), one line per car + driver
   const rows=Object.entries(by).map(([key,L])=>{ const [car,drv]=key.split("|");
     const md=k=>{ const v=L.map(r=>r[k]).filter(Number.isFinite); return v.length? median(v) : NaN; };
     const best=L.reduce((a,b)=>b.med<a.med?b:a), med=best.med, deg=md("deg"), fuel=md("fuel"), tank=(t=>t.length?Math.max(...t):NaN)(L.map(r=>r.tankL).filter(Number.isFinite)), wearF=md("wearF"), wearR=md("wearR");
@@ -9817,7 +9834,7 @@ function enduranceTestHTML(run, A, S){
     .sort((a,b)=>(b.laps||0)-(a.laps||0) || a.med-b.med);
   if (!rows.length) return "";
   const lead=rows[0], f=(v,d)=>Number.isFinite(v)?fmt(v,d):"–";
-  return `<section><h2>Endurance test <small>every car ${TEAMSTINTS.length?"you and your teammates have":"you've"} tested at this track (stints of ${MIN_LAPS}+ clean laps), over a ${mins}-minute race</small></h2>
+  return `<section><h2>Endurance test <small>every car ${TEAMSTINTS.length?"you and your teammates have":"you've"} tested at this track (stints of ${minLaps(run)}+ clean laps), over a ${mins}-minute race</small></h2>
    <p class="muted" style="margin:0 0 6px;font-size:12px">Race length is set next to Endurance at the top. Pit stop time loss <input id="endupit" type="number" min="20" max="200" value="${pit}" style="width:60px;padding:2px 4px"> s (pit lane drive-through + refuelling).</p>
    <div class="tablewrap"><table><tr><th>Car</th><th>Tested</th><th>Typical lap</th><th>Lap time drop</th><th>Consistency</th><th>Fuel / lap</th><th>Laps per tank</th><th>Tyre wear / lap F · R</th><th>Double stint</th><th>Stops</th><th>Projected race</th></tr>
     ${rows.map(r=>`<tr style="${r===lead?"font-weight:700":""}${r.car===run.carPath&&!r.drv?";background:rgba(80,140,255,.10)":""}"><td>${esc(r.name)}${r===lead&&rows.length>1?' <span class="tag">best</span>':""}</td><td>${r.n} stint${r.n>1?"s":""}, ${r.nl} laps</td><td>${fmtTime(r.med)}</td>
@@ -9948,8 +9965,8 @@ function compareHTML(run){
    <div class="row" style="margin-bottom:8px">${window.se&&window.se.dataOpen?`<button id="cmpcsvdir" class="ghost" style="padding:4px 12px">Open the CSV folder</button><span class="muted" style="font-size:12px">A CSV per car and track (every lap, every setting) is kept up to date in the background.</span>`:`<button id="cmpcsv" class="ghost" style="padding:4px 12px">Export CSV (every setting)</button>`}<span class="muted" style="font-size:12px">Balance: + understeer, − oversteer. Lap times are the typical (median) clean lap, best in green. "What changed" is against the stint below it.</span></div>
    <div class="tablewrap"><table style="font-size:12px"><tr><th>When</th><th>Laps</th><th>Best</th><th>Typical</th><th>Spread</th><th>Bal. slow / fast</th><th>Entry · mid · exit</th><th>Slides /lap</th><th>ARB F / R</th><th>Wing</th><th>Start kPa</th><th>Tyres F / R</th><th>Hot kPa</th><th>RH at speed F / R (rake)</th><th>Bias · TC · ABS</th><th>Track</th><th>What changed</th></tr>
     ${R.map(x=>{ const r=x.r, a=r.aero||{}, t=r.tyreT||{}, b=r.bal||{};
-      return `<tr style="${x.cur?"background:rgba(80,140,255,.14)":""}${r.laps<MIN_LAPS?";opacity:.7":""}"><td style="white-space:nowrap">${w(x.when)}${r.live?' <span class="tag">live</span>':""}${x.cur?' <span class="tag">open</span>':""}</td>
-       <td>${r.laps}${r.laps<MIN_LAPS?((pooledStints(run.carPath).member||{})[r.id]?` <span class="tag" title="${esc(poolNote(pooledStints(run.carPath).member[r.id]))}">combined</span>`:' <span class="muted" title="under 5 clean laps: shown, but not used to judge balance or setup changes">*</span>'):""}</td><td>${fmtTime(r.best)}</td>
+      return `<tr style="${x.cur?"background:rgba(80,140,255,.14)":""}${r.laps<minLaps(r)?";opacity:.7":""}"><td style="white-space:nowrap">${w(x.when)}${r.live?' <span class="tag">live</span>':""}${x.cur?' <span class="tag">open</span>':""}</td>
+       <td>${r.laps}${r.laps<minLaps(r)?((pooledStints(run.carPath).member||{})[r.id]?` <span class="tag" title="${esc(poolNote(pooledStints(run.carPath).member[r.id]))}">combined</span>`:` <span class="muted" title="under ${minLaps(r)} clean laps: shown, but not used to judge balance or setup changes">*</span>`):""}</td><td>${fmtTime(r.best)}</td>
        <td style="${r.med===best?"color:var(--good);font-weight:700":""}">${fmtTime(r.med)}${r.med!==best&&Number.isFinite(r.med)?` <span class="muted">+${(r.med-best).toFixed(2)}</span>`:""}</td><td>${n(r.sd,2)}</td>
        <td style="white-space:nowrap">${bc(b.slow)} / ${bc(b.fast)}</td><td style="white-space:nowrap">${bc(b.entry)} · ${bc(b.mid)} · ${bc(b.exit)}</td><td>${n(r.slides,1)}</td>
        <td><b>${esc(x.arbF||"–")} / ${esc(x.arbR||"–")}</b></td><td>${esc(x.wing||"–")}</td><td>${n(t.sPF,0)}${Number.isFinite(t.sPR)&&t.sPR!==t.sPF?" / "+n(t.sPR,0):""}</td>
@@ -9959,7 +9976,7 @@ function compareHTML(run){
    ${window.se&&window.se.learnHistoric?`<div class="sugg p2" style="margin:10px 0"><h3>New iRacing build changed the car or track?</h3>
      <p style="margin:4px 0 6px">Move the old data to <b>historic</b>: it stays in the database (you can restore it under Learning), but nothing learns from it any more: no comparisons, models, Bono, Hanna or GP.</p>
      <button class="ghost hist" data-scope="track" style="padding:3px 10px">This car at this track</button> <button class="ghost hist" data-scope="car" style="padding:3px 10px">This car, every track</button> <button class="ghost hist" data-scope="all" style="padding:3px 10px">Everything</button></div>`:""}
-   <p class="muted" style="font-size:12px">* fewer than ${MIN_LAPS} clean laps: listed so you can see it, but balance and setup verdicts wait for ${MIN_LAPS}. <b>combined</b>: a short stint learned together with others on the identical setup, the same day, a similar track temperature and time of day (hover for which); the combined laps count for balance, lap time and the setup learning, but not for the tyre models (each stint restarts on cooler tyres). A stint seen live and later as its recording is listed once. Tyre temperatures are garage-equivalent averages per lap.</p></section>`;
+   <p class="muted" style="font-size:12px">* fewer than ${minLaps(run)} clean laps: listed so you can see it, but balance and setup verdicts wait for ${minLaps(run)}. <b>combined</b>: a short stint learned together with others on the identical setup, the same day, a similar track temperature and time of day (hover for which); the combined laps count for balance, lap time and the setup learning, but not for the tyre models (each stint restarts on cooler tyres). A stint seen live and later as its recording is listed once. Tyre temperatures are garage-equivalent averages per lap.</p></section>`;
 }
 // when each car + track was moved to historic: a recording driven before that (the old build) is never learned again
 let HIST_CUT={};
@@ -10009,7 +10026,7 @@ async function exportPDFbody(run, A, S, wi, st){
   const sugRows = filt => run.sug.map((s,i)=>[s,i]).filter(([s])=>filt(s)).flatMap(([s,i])=>{ const oi = sel[i]>=0 ? sel[i] : s.opts.findIndex(o=>!o.limit); if (oi<0) return [];
     return s.opts[oi].ch.filter(c=>c.res && !c.res.same).map(c=>({e:c.e, to:c.res.raw, why:[s.title], on: sel[i]>=0})); });
   const major=sugRows(s=>s.pr>=2), minor=sugRows(s=>s.pr<2 && s.area!=="Fuel"), minorOff=[];
-  const early=(A.sessLaps??A.rep.length)<MIN_LAPS;
+  const early=(A.sessLaps??A.rep.length)<minLaps(run);
   const findings=run.sug.filter(s=>s.pr>=2 && s.area!=="Fuel").slice(0,3);
   const CC=coachCorners(run,A), drv=CC.filter(c=>c.loss>0.05 && c.tips.length).sort((a,b)=>b.loss-a.loss).slice(0,3);
   const B=A.fuelPerLap, tank=(parseFloat(di.DriverCarFuelMaxLtr)||0)*(parseFloat(di.DriverCarMaxFuelPct)||1);
@@ -10032,11 +10049,11 @@ async function exportPDFbody(run, A, S, wi, st){
         ${kpi("Setup changes", `${major.length} major`, `${minor.length} minor`)}${Number.isFinite(B)?kpi("Fuel", `${B.toFixed(2)} L/lap`, tank>0?`${(tank/B).toFixed(1)} laps per tank`:""):""}</div>
       <h3>Key findings</h3><ol>${findings.map(s=>`<li><b>${esc(s.title)}</b>. ${esc(s.why.split(". ")[0])}.</li>`).join("")||"<li>No major issues: balance, platform and tyres are inside their windows.</li>"}</ol>
       ${drv.length?`<h3>Driver focus</h3><ol>${drv.map(c=>`<li><b>T${c.n}</b> (${c.loss.toFixed(2)} s on a typical lap): ${esc(c.tips[0])}.</li>`).join("")}</ol>`:""}
-      <h3>Recommendation</h3><p>${early?`<b>Early read:</b> based on ${A.sessLaps??A.rep.length} clean laps; confirm over 5+ laps before committing. `:""}Load <b>${esc(st.name||"the current setup")}</b>, apply the ${major.length} major change${major.length===1?"":"s"} in section 2, save as <b>${esc(saveAsName(st.name||"my setup.sto"))}</b> and run at least 5 clean laps to confirm before adding the minor ones.</p></section>`,
+      <h3>Recommendation</h3><p>${early?`<b>Early read:</b> based on ${A.sessLaps??A.rep.length} clean laps; confirm over ${minLaps(run)}+ laps before committing. `:""}Load <b>${esc(st.name||"the current setup")}</b>, apply the ${major.length} major change${major.length===1?"":"s"} in section 2, save as <b>${esc(saveAsName(st.name||"my setup.sto"))}</b> and run at least 5 clean laps to confirm before adding the minor ones.</p></section>`,
     `<section class="brk">${H("Setup changes", "major first, then minor")}
       <h3>Major</h3>${chTable(major,"No major changes.")}
       <h3>Minor</h3>${chTable(minor,"No minor changes.")}
-      <p class="muted">Selected = switched on in the app (and on the garage overlay); suggested = recommended but not switched on yet${early?" (nothing is switched on automatically until 5 clean laps)":""}.</p></section>`,
+      <p class="muted">Selected = switched on in the app (and on the garage overlay); suggested = recommended but not switched on yet${early?" (nothing is switched on automatically until ${minLaps(run)} clean laps)":""}.</p></section>`,
     withChap("Driver", "GP · driver coach", gpHTML(run,A)), inCarHTML(run,A),
     withChap("Strategy", "Hanna · fuel and tyres", hannaHTML(run,A)), wearModelHTML(run,A,S),
     withChap("Vehicle dynamics", "balance, aero, tyres, brakes, suspension", conditionsHTML(run,A)), cornerBalanceHTML(run,A), arbHTML(run,A),
