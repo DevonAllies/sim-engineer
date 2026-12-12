@@ -687,7 +687,7 @@ function analyze(run){
   }
   // a band with too few samples near the limit falls back to all of its cornering samples
   for (const k of Object.keys(bins)) if (bins[k].length<150 && binsAll[k].length>bins[k].length) bins[k]=binsAll[k];
-  A.us=us; A.usLim=lim; A.bins={};
+  A.us=us; A.usLim=lim; A.wb=wb; A.bins={};
   for (const [k,v] of Object.entries(bins)) A.bins[k] = {n:v.length, med:median(v)};
   // laps in traffic, kept apart: the same measure (same steering ratio) on every cornering sample, against every cornering sample
   // of the clean laps, so the difference is what following a car does to the balance (dirty air), not the setup
@@ -4176,29 +4176,46 @@ function fastCorners(run, A){
     const per=laps.map(l=>{ const J=[]; for (let j=l.s;j<l.e;j++){ const p=ch.LapDistPct[j]; if (p>=p0 && p<=p1) J.push(j); } if (J.length<5) return null;
       return {t:J.length/run.tick, v:mean(J.map(j=>ch.Speed[j]*3.6)), vmin:Math.min(...J.map(j=>ch.Speed[j]*3.6)),
         F:mean(J.map(j=>(ch.LFrideHeight[j]+ch.RFrideHeight[j])*500)), R:mean(J.map(j=>(ch.LRrideHeight[j]+ch.RRrideHeight[j])*500)),
-        us:mean(J.map(j=>A.us?A.us[j]:NaN).filter(Number.isFinite))}; }).filter(Boolean);
+        us:mean(J.map(j=>A.us?A.us[j]:NaN).filter(Number.isFinite)),
+        lF:pct(J.map(j=>(ch.LFrideHeight[j]+ch.RFrideHeight[j])*500),0.02), lR:pct(J.map(j=>(ch.LRrideHeight[j]+ch.RRrideHeight[j])*500),0.02),
+        geo:mean(J.map(j=>{ const v=ch.Speed[j]; return v>5 && A.wb ? A.wb*Math.abs(ch.LatAccel[j])/(v*v)*180/Math.PI : NaN; }).filter(Number.isFinite)),
+        gF:J.filter(j=>ch.LFrideHeight[j]+ch.RFrideHeight[j]<=0).length/J.length, gR:J.filter(j=>ch.LRrideHeight[j]+ch.RRrideHeight[j]<=0).length/J.length}; }).filter(Boolean);
     if (!per.length) return null;
     const best=per.reduce((x,y)=>y.t<x.t?y:x), typ=median(per.map(x=>x.t));
     return {name, p0, p1, len:(p1-p0)*lapLen, n:per.length, v:median(per.map(x=>x.v)), vmin:median(per.map(x=>x.vmin)), F:median(per.map(x=>x.F)), R:median(per.map(x=>x.R)),
-      rake:median(per.map(x=>x.R-x.F)), us:median(per.map(x=>x.us).filter(Number.isFinite)), lose:Math.max(0, typ-best.t)}; }).filter(Boolean);
+      rake:median(per.map(x=>x.R-x.F)), us:median(per.map(x=>x.us).filter(Number.isFinite)), lose:Math.max(0, typ-best.t),
+      geo:median(per.map(x=>x.geo)), lF:median(per.map(x=>x.lF)), lR:median(per.map(x=>x.lR)), gF:mean(per.map(x=>x.gF)), gR:mean(per.map(x=>x.gR))}; }).filter(Boolean);
   { const seen={}; for (const c of A._fast){ if (!c.name) continue; seen[c.name]=(seen[c.name]||0)+1; if (seen[c.name]>1) c.name+=" ("+(seen[c.name])+")"; } }
   return A._fast; }
 function fastCornersHTML(run, A, S){
   const FC=fastCorners(run,A); if (!FC.length) return "";
   const W=(PROFILES[run.carPath]||{}).aeroWin, RW=rakeWindow(run,S), mm=v=>Number.isFinite(v)?fmt(v,1):"–";
   const offF=v=>W?(v>W.df.f[1]?v-W.df.f[1]:v<W.df.f[0]?v-W.df.f[0]:0):0, offR=v=>W?(v>W.df.r[1]?v-W.df.r[1]:v<W.df.r[0]?v-W.df.r[0]:0):0;
-  const why=c=>{ const a=[], f=offF(c.F), r=offR(c.R);
+  const ch=run.ch, RB={}; for (const j of (A.idx||[])){ const v=ch.Speed[j]*3.6; if (v<100 || ch.Brake[j]>0.02 || ch.Throttle[j]<0.9 || Math.abs(ch.LatAccel[j])>2) continue;
+      const b=Math.round(v/10)*10; (RB[b]=RB[b]||[]).push(((ch.LRrideHeight[j]+ch.RRrideHeight[j])-(ch.LFrideHeight[j]+ch.RFrideHeight[j]))*500); }
+  const RK=Object.keys(RB).map(Number).filter(b=>RB[b].length>=30).sort((a,b)=>a-b).map(b=>[b, median(RB[b])]);
+  const rakeAtV=v=>{ if (!RK.length) return NaN; if (v<=RK[0][0]-15 || v>=RK[RK.length-1][0]+15) return NaN; if (v<=RK[0][0]) return RK[0][1]; if (v>=RK[RK.length-1][0]) return RK[RK.length-1][1];
+      for (let i=1;i<RK.length;i++) if (v<=RK[i][0]){ const [x0,y0]=RK[i-1], [x1,y1]=RK[i]; return y0+(y1-y0)*(v-x0)/(x1-x0); } return NaN; };
+  const rk0=A.rh&&Number.isFinite(A.rh.front)&&Number.isFinite(A.rh.rear)?A.rh.rear-A.rh.front:NaN, pc=v=>v<0.01?(v*100).toFixed(1)+"%":Math.round(v*100)+"%";
+  const share=c=>Number.isFinite(c.us)&&c.geo>0.05?c.us/c.geo:NaN, balBad=c=>{ const q=share(c); return Number.isFinite(q)&&Math.abs(c.us)>=0.1&&Math.abs(q)>=0.2; };
+  const flags=c=>({gF:c.gF>0.01, gR:c.gR>0.01, rk:Number.isFinite(rakeAtV(c.v))&&Math.abs(c.rake-rakeAtV(c.v))>4, t:c.lose>=0.08});
+  const why=c=>{ const a=[], f=offF(c.F), r=offR(c.R), X=flags(c);
+    if (X.gF) a.push(`front floor on the ground ${pc(c.gF)} of the corner (low point ${fmt(c.lF,1)} mm): it scrubs speed and the front grip comes and goes`);
+    if (X.gR) a.push(`rear floor on the ground ${pc(c.gR)} of the corner (low point ${fmt(c.lR,1)} mm)`);
+    const r0=rakeAtV(c.v); if (X.rk) a.push(c.rake>r0 ? `rake ${fmt(c.rake,1)} mm against ${fmt(r0,1)} on the straights at ${fmt(c.v,0)} km/h: the nose is pitched down here (still braking, or the front sinking under load), so the aero balance moves forward and the car is pointier than in a straight line`
+                              : `rake ${fmt(c.rake,1)} mm against ${fmt(r0,1)} on the straights at ${fmt(c.v,0)} km/h: the rear sits lower here (squat, banking or load), so the aero balance moves back and the car pushes more than in a straight line`);
     if (f>0.5) a.push(`front ${fmt(f,1)} mm high: less floor downforce at the front`); else if (f<-0.5) a.push(`front ${fmt(-f,1)} mm low: the floor can stall`);
     if (r>0.5) a.push(`rear ${fmt(r,1)} mm high`); else if (r<-0.5) a.push(`rear ${fmt(-r,1)} mm low: less rear downforce`);
-    if (Number.isFinite(c.us)){ if (c.us>US_PUSH) a.push(`understeering (${fmt(c.us,1)}°): the front is short of grip here`); else if (c.us<US_LOOSE) a.push(`loose (${fmt(c.us,1)}°)`); }
-    return a.join("; ") || "in the window and balanced"; };
+    if (balBad(c)){ const q=Math.round(Math.abs(share(c))*100); a.push(c.us>0 ? `understeering: ${q}% more steering than the corner needs (${fmt(c.us,2)}° on ${fmt(c.geo,2)}°), the front is short of grip here` : `loose: ${q}% less steering than the corner needs (${fmt(c.us,2)}° on ${fmt(c.geo,2)}°), the rear is short of grip here`); }
+    if (X.t) a.push(`your typical pass is ${fmt(c.lose,2)} s slower than your best here: inconsistent, so check the lap comparison on the Graphs page before changing the setup for it`);
+    return a.join("; ") || (W ? "in the window, on the platform and balanced" : "off the ground, rake steady and balanced"); };
   const tot=FC.reduce((a,c)=>a+c.lose,0), worst=[...FC].sort((a,b)=>b.lose-a.lose)[0];
   return `<section><h2>Fast corners: where the downforce and the time go <small>above 140 km/h and 0.8 g · ${FC[0].n} clean laps</small></h2>
-    <p style="margin:0 0 8px">${W&&RW?`Window: front ${W.df.f[0]}–${W.df.f[1]} mm, rear ${W.df.r[0]}–${W.df.r[1]} mm, rake ${fmt(RW.lo,0)} to ${fmt(RW.hi,0)} mm. `:""}Your typical pass through these corners is <b>${fmt(tot,2)} s a lap</b> slower than your best pass through each${worst&&worst.lose>0.03?`, most at <b>${esc(worst.name)}</b> (${fmt(worst.lose,2)} s)`:""}. Some of that is driving (the GP coach shows it corner by corner); the ride heights show what the car is doing there.</p>
+    <p style="margin:0 0 8px">${W&&RW?`Window: front ${W.df.f[0]}–${W.df.f[1]} mm, rear ${W.df.r[0]}–${W.df.r[1]} mm, rake ${fmt(RW.lo,0)} to ${fmt(RW.hi,0)} mm. `:`This car has no fixed ride-height window, so each corner is judged on the floor touching the track, the rake against what the car runs on the straights at the same speed (more than 4 mm away moves the aero balance), the balance, and time lost between laps. `}Your typical pass through these corners is <b>${fmt(tot,2)} s a lap</b> slower than your best pass through each${worst&&worst.lose>0.03?`, most at <b>${esc(worst.name)}</b> (${fmt(worst.lose,2)} s)`:""}. Some of that is driving (the GP coach shows it corner by corner); the ride heights show what the car is doing there.</p>
     <div class="tablewrap"><table style="font-size:12.5px"><tr><th>Corner</th><th>Speed (min)</th><th>Front at speed</th><th>Rear at speed</th><th>Rake</th><th>Balance</th><th>Best vs typical</th><th>What's happening</th></tr>
-    ${FC.map(c=>`<tr><td><b>${esc(c.name)}</b></td><td>${fmt(c.v,0)} (${fmt(c.vmin,0)}) km/h</td><td class="${offF(c.F)?"warn":"ok"}">${mm(c.F)}</td><td class="${offR(c.R)?"warn":"ok"}">${mm(c.R)}</td>
-      <td class="${RW&&(c.rake<RW.lo||c.rake>RW.hi)?"warn":"ok"}">${mm(c.rake)}</td><td>${Number.isFinite(c.us)?fmt(c.us,1)+"°":"–"}</td><td>${c.lose>0.01?fmt(c.lose,2)+" s":"–"}</td><td style="font-size:12px">${esc(why(c))}</td></tr>`).join("")}</table></div>
-    <p class="muted" style="font-size:12px;margin:6px 0 0">Balance: + understeer, − oversteer, in degrees. iRacing doesn't give the total downforce, so what the floor costs can't be put in seconds; the heights against the window show how far off it is.</p>
+    ${FC.map(c=>`<tr><td><b>${esc(c.name)}</b></td><td>${fmt(c.v,0)} (${fmt(c.vmin,0)}) km/h</td><td class="${offF(c.F)||flags(c).gF?"warn":"ok"}">${mm(c.F)}${c.gF>0.001?` <small>(${pc(c.gF)} on ground)</small>`:""}</td><td class="${offR(c.R)||flags(c).gR?"warn":"ok"}">${mm(c.R)}${c.gR>0.001?` <small>(${pc(c.gR)} on ground)</small>`:""}</td>
+      <td class="${RW&&(c.rake<RW.lo||c.rake>RW.hi)||flags(c).rk?"warn":"ok"}">${mm(c.rake)}</td><td class="${balBad(c)?"warn":""}">${Number.isFinite(c.us)?fmt(c.us,2)+"°"+(Number.isFinite(share(c))?` <small>(${share(c)>=0?"+":"−"}${Math.round(Math.abs(share(c))*100)}%)</small>`:""):"–"}</td><td class="${flags(c).t?"warn":""}">${c.lose>0.01?fmt(c.lose,2)+" s":"–"}</td><td style="font-size:12px">${esc(why(c))}</td></tr>`).join("")}</table></div>
+    <p class="muted" style="font-size:12px;margin:6px 0 0">Balance: + understeer, − oversteer, in degrees of front-wheel angle, and in brackets as a share of the steering the corner needs on its own (wheelbase over radius). At these speeds the front wheels turn well under 1°, so a fifth (20%) more or less is what counts as pushing or loose here. iRacing doesn't give the total downforce, so what the floor costs can't be put in seconds; the heights against the window show how far off it is.</p>
     ${frontFixHTML(run,A,S,FC)}</section>`; }
 // softer front springs with a bump rubber gap that catches the front at the top of the downforce window at speed:
 // the springs let the front sink as downforce builds, the rubber stops it there and holds it up under braking (the bump-rubber model from this stint)
