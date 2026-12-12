@@ -1445,10 +1445,13 @@ function suggest(run, A){
   // bump against rebound that's the damper, not the track (Damper balance)
   try { const seen={}, its=dampBalanceHTML(run, A, "items").filter(i=>i.fix); for (const it of its){ const f=it.fix, sideKind=f.kind, key=f.end+f.kind; if (seen[key]) continue; seen[key]=1;
     const grp=its.filter(j=>j.fix.end+j.fix.kind===key), who=grp.length>1 ? `${f.where[0].toUpperCase()+f.where.slice(1)} dampers` : it.c, pl=grp.length>1;
+    const ent=SET.damp(run,f.end,sideKind), LE=dampLearnFor(run.carPath, ent), srNow=mean(grp.map(j=>A.damp[j.c].p95B/(A.damp[j.c].p95R||1)));
+    // learned: one click MORE of this setting moves the bump / rebound speed ratio by LE.sr; we go one way, so −n clicks moves it by −n·LE.sr towards 1
+    let n=1, lt="", wrong=false; if (LE && Number.isFinite(LE.sr) && Math.abs(LE.sr)>=0.01){ const need=1-srNow, step=-LE.sr; if (Math.sign(step)===Math.sign(need)) { n=Math.min(3,Math.max(1,Math.round(Math.abs(need)/Math.abs(step)))); lt=` Learned from your ${LE.n} change${LE.n===1?"":"s"} of it: one click moved the bump / rebound speed ratio ${LE.sr>=0?"+":"−"}${Math.abs(LE.sr).toFixed(2)}, so ${n} click${n>1?"s":""} (now ${srNow.toFixed(2)}).`; } else { wrong=true; lt=` When you changed it before, the ratio moved the other way (${LE.sr>=0?"+":"−"}${Math.abs(LE.sr).toFixed(2)} a click), so the other option comes first.`; } }
     const alt=f.lean==="bump" ? (f.part==="low"?"lowspeedrebound":"highspeedrebound") : (f.part==="low"?"lowspeedcompression":"highspeedcompression");
     add(1,"Dampers",`${who} ${f.lean==="bump"?(pl?"compress":"compresses"):(pl?"extend":"extends")} more slowly than ${pl?"they":"it"} ${f.lean==="bump"?(pl?"extend":"extends"):(pl?"compress":"compresses")}`,
-      [O(`${f.label[0].toUpperCase()+f.label.slice(1)} −1, ${f.where}`, C(SET.damp(run,f.end,sideKind),-1)), O(`${f.lean==="bump"?(f.part==="low"?"Low":"High")+"-speed rebound":(f.part==="low"?"Low":"High")+"-speed compression"} +1, ${f.where}`, C(SET.damp(run,f.end,alt),+1))],
-      grp.map(j=>j.fix.why).join(" ")+" Bringing bump and rebound back into proportion keeps the tyre working evenly over the bumps.", grp.map(j=>j.fix.ev).join(" "), "low"); } } catch(e){ console.error("dampbal fix", e); }
+      (o=>wrong?o.reverse():o)([O(`${f.label[0].toUpperCase()+f.label.slice(1)} −${n}, ${f.where}`, C(ent,-n)), O(`${f.lean==="bump"?(f.part==="low"?"Low":"High")+"-speed rebound":(f.part==="low"?"Low":"High")+"-speed compression"} +1, ${f.where}`, C(SET.damp(run,f.end,alt),+1))]),
+      grp.map(j=>j.fix.why).join(" ")+" Bringing bump and rebound back into proportion keeps the tyre working evenly over the bumps."+lt, grp.map(j=>j.fix.ev).join(" "), LE&&!wrong&&LE.n>=2?"medium":"low"); } } catch(e){ console.error("dampbal fix", e); }
   // Track surface and character: softer / mechanical vs stiffer / aero
   const TS = trackType(A);
   if (TS){
@@ -3638,7 +3641,7 @@ function render(){
    <div class="tablewrap" style="margin-top:10px"><table><tr><th></th><th>Low-speed bump</th><th>Low-speed rebound</th><th>High-speed bump</th><th>High-speed rebound</th><th>95% bump / rebound speed</th><th>Peak (99%)</th></tr>
    ${["LF","RF","LR","RR"].filter(c=>A.damp[c]).map(c=>{const d=A.damp[c]; return `<tr><td>${c}</td><td>${fmt(d.lsB*100,0)}%</td><td>${fmt(d.lsR*100,0)}%</td><td>${fmt(d.hsB*100,0)}%</td><td>${fmt(d.hsR*100,0)}%</td><td>${fmt(d.p95B,0)} / ${fmt(d.p95R,0)} mm/s (${fmt(d.p95B/d.p95R,2)})</td><td>${fmt(d.p99,0)} mm/s</td></tr>`;}).join("")}</table></div>
    <p class="muted" style="font-size:12px">Low speed (under 40 mm/s) is body movement from steering, braking and throttle. High speed is bumps and kerbs. A roughly symmetric histogram (bump/rebound ratio about 0.9–1.4) means compression and rebound are in balance.</p>
-  </section>`:`<section><p class="muted">No shock data in this run.</p></section>`) + safe(()=>dampBalanceHTML(run, A),"dampbal") + rotationHTML(run, A) + arbHTML(run, A) + dampersMoreHTML(A) + trackHTML(A) + areaCards("dampers"),
+  </section>`:`<section><p class="muted">No shock data in this run.</p></section>`) + safe(()=>dampBalanceHTML(run, A),"dampbal") + safe(()=>dampLearnHTML(run),"damplearn") + rotationHTML(run, A) + arbHTML(run, A) + dampersMoreHTML(A) + trackHTML(A) + areaCards("dampers"),
     laps: () => `<section><h2>Best lap trace</h2><canvas id="trace"></canvas>
    <div class="legend"><span><i style="background:${css("--ink")}"></i>speed km/h</span><span><i style="background:${css("--good")}"></i>throttle %</span><span><i style="background:${css("--bad")}"></i>brake %</span></div></section>
   <section><h2>Laps</h2><div class="tablewrap">${lapsTable(A)}</div></section>
@@ -6590,6 +6593,42 @@ function dampBalanceHTML(run, A, want){
     <div class="tablewrap" style="margin-top:8px"><table style="font-size:12px"><tr><th></th><th>Time in bump</th><th>95% speed bump / rebound</th><th>Leans</th><th>Big hits a lap</th>${cs.some(c=>usual(c))?"<th>Usual here</th>":""}<th>Where</th></tr>
       ${cs.map(c=>{ const x=I[c], U=usual(c); return `<tr><td><b>${c}</b></td><td>${pc(x.bt)}</td><td>${fmt(A.damp[c].p95B,0)} / ${fmt(A.damp[c].p95R,0)} mm/s</td><td class="${x.lean?"warn":"ok"}">${x.lean?`to ${x.lean} (${x.part} speed)`:"in proportion"}</td><td>${fmt(x.perLap,1)}</td>${cs.some(q=>usual(q))?`<td>${U?fmt(U.perLap,1):"–"}</td>`:""}<td style="font-size:11px">${x.where.slice(0,3).map(w=>`${w.k} ${pc(w.share)}`).join(", ")}</td></tr>`; }).join("")}</table></div>
     ${note}</section>`; }
+// ---------- what your damper changes did: back-to-back stints at the same track with a damper click changed ----------
+// For every pair the learning already finds (same car and track, 5+ clean laps each, at most 3 changes), the damper
+// measures are compared corner by corner: time in bump, bump / rebound speed ratio, big hits a lap and high-speed share.
+// When a damper setting was the ONLY change, it's turned into a per-click effect that the damper fixes then use.
+function dampLearn(car){
+  const ck="dl|"+car+"|"+LEARN_VER; if (LEARN_CACHE[ck]) return LEARN_CACHE[ck];
+  const M=learnModel(car), isD=c=>/(^|\.)Dampers\./i.test(c.n), rows=[], eff={};
+  const clicks=(a,b,n)=>{ const d=Object.keys(a||{}).filter(k=>learnNorm(k)===n).map(k=>learnNum(b[k])-learnNum(a[k])).filter(Number.isFinite); return d.length?mean(d):NaN; };
+  for (const p of M.pairs){ const dch=p.ch.filter(isD); if (!dch.length || p.ch.length>6) continue;   // up to 6 changes are shown; only a single change is learned per click
+    const a=p.a, b=p.b, d={};
+    for (const c of ["LF","RF","LR","RR"]){ const x=a.dimb&&a.dimb[c], y=b.dimb&&b.dimb[c], h0=a.dhs&&a.dhs[c], h1=b.dhs&&b.dhs[c];
+      d[c]={from:x, to:y, h0, h1, bt:x&&y?y.bt-x.bt:null, sr:x&&y?y.sr-x.sr:null, hits:x&&y&&Number.isFinite(x.hits)&&Number.isFinite(y.hits)?y.hits-x.hits:null, hs:Number.isFinite(h0)&&Number.isFinite(h1)?h1-h0:null}; }
+    const row={a, b, ch:p.ch, dch, d, bal:p.dBal, pace:p.adj, slides:p.dSlides}; rows.push(row);
+    if (p.ch.length!==1) continue;                                   // only a single change can be put down to that setting
+    const c0=dch[0], k=clicks(a.setup,b.setup,c0.n); if (!Number.isFinite(k) || !k) continue;
+    const cs=/Front/.test(c0.n)?["LF","RF"]:/Rear/.test(c0.n)?["LR","RR"]:["LF","RF","LR","RR"];
+    const per=f=>{ const v=cs.map(c=>d[c][f]).filter(Number.isFinite); return v.length?mean(v)/k:null; };
+    const e=eff[c0.n]||(eff[c0.n]={label:c0.label, cs, trials:[]});
+    e.trials.push({k, bt:per("bt"), sr:per("sr"), hits:per("hits"), hs:per("hs"), mid:p.dBal.mid!=null?p.dBal.mid/k:null, exit:p.dBal.exit!=null?p.dBal.exit/k:null, pace:p.adj/k, track:b.trackName||b.track, date:b.date}); }
+  for (const e of Object.values(eff)){ e.n=e.trials.length; for (const f of ["bt","sr","hits","hs","mid","exit","pace"]){ const v=e.trials.map(t=>t[f]).filter(x=>x!=null&&Number.isFinite(x)); e[f]=v.length?mean(v):null; } }
+  return LEARN_CACHE[ck]={rows, eff}; }
+// the learned per-click effect for one garage entry (or entries), or null
+function dampLearnFor(car, ents){ const e0=Array.isArray(ents)?ents[0]:ents; if (!e0) return null; const L=dampLearn(car); return L.eff[learnNorm(e0.path)]||null; }
+function dampLearnHTML(run){
+  const L=dampLearn(run.carPath), sgn=(v,d=1)=>v==null||!Number.isFinite(v)?"–":`${v>=0?"+":"−"}${Math.abs(v).toFixed(d)}`, pc=v=>v==null?"–":Math.round(v*100)+"%";
+  if (!L.rows.length) return `<section><h2>What your damper changes did</h2><p style="margin:0" data-keep>Nothing learned yet in this car. Change one damper setting at a time, drive 5+ clean laps before and after at the same track, and this shows what the click did to each corner: time in bump, bump / rebound speed, big hits, how hard the dampers work, balance and lap time. The damper fixes then use it to pick how many clicks.</p><p class="muted" style="font-size:12px;margin:6px 0 0">Uses stints saved since 0.16.23 (recordings or the live feed with shock data).</p></section>`;
+  const cell=(x,f,d)=>x&&x[f]!=null?sgn(f==="bt"||f==="hs"?x[f]*100:x[f], d):"–";
+  const rows=L.rows.slice(-12).reverse().map(r=>{ const cs=["LF","RF","LR","RR"].filter(c=>r.d[c].from||Number.isFinite(r.d[c].h0));
+    return `<tr><td style="white-space:nowrap">${new Date(r.b.date).toLocaleDateString()}<br><span class="muted">${esc(r.b.trackName||r.b.track||"")}</span></td><td style="font-size:11px">${r.ch.map(c=>esc(c.txt)).join("<br>")}${r.ch.length>1?`<br><span class="muted">(${r.ch.length} changes together: shown, not learned per click)</span>`:""}</td>
+      ${["bt","sr","hits","hs"].map(f=>`<td style="font-size:11px;white-space:nowrap">${cs.map(c=>`${c} ${cell(r.d[c],f,f==="sr"?2:1)}`).join("<br>")}</td>`).join("")}
+      <td style="font-size:11px">mid ${sgn(r.bal.mid,2)}°<br>exit ${sgn(r.bal.exit,2)}°</td><td>${sgn(r.pace,2)} s</td></tr>`; }).join("");
+  const eff=Object.values(L.eff).map(e=>`<li><b>${esc(e.label)}</b>, per click (${e.n} change${e.n===1?"":"s"}, ${[...new Set(e.trials.map(t=>t.track))].join(", ")}): time in bump ${sgn(e.bt!=null?e.bt*100:null,1)} pts, bump / rebound speed ratio ${sgn(e.sr,2)}, big hits ${sgn(e.hits,1)} a lap, high-speed share ${sgn(e.hs!=null?e.hs*100:null,1)} pts, mid ${sgn(e.mid,2)}°, exit ${sgn(e.exit,2)}°, lap time ${sgn(e.pace,2)} s.</li>`).join("");
+  return `<section><h2>What your damper changes did <small>back-to-back stints at the same track in this car</small></h2>
+    <div class="tablewrap" data-keep><table style="font-size:12px"><tr><th>Stint</th><th>Changed</th><th>Time in bump (pts)</th><th>Bump / rebound speed ratio</th><th>Big hits a lap</th><th>High-speed share (pts)</th><th>Balance</th><th>Lap time*</th></tr>${rows}</table></div>
+    ${eff?`<p style="margin:8px 0 4px" data-keep><b>Learned per click</b> (only from stints where that was the only change):</p><ul style="margin:0 0 0 18px;line-height:1.6" data-keep>${eff}</ul>`:`<p class="muted" style="margin:8px 0 0" data-keep>No single-change pairs yet: changes made together can't be split, so make one damper change at a time to learn what each click does.</p>`}
+    <p class="muted" style="font-size:12px;margin:6px 0 0">Each row is the stint after the change against the one before, same car and track, 5+ clean laps each. *Lap time is corrected for the time you usually find from one stint to the next. Ratio above 1 = compresses faster than it extends.</p></section>`; }
 // ---------- anti-roll bars and springs: how the car will handle with other settings ----------
 // Roll-stiffness split: the share of the car's roll stiffness at the front decides where the weight goes in a corner
 // (more at the front = the front tyres work harder = more understeer). Springs come in at their real rates; the anti-roll
