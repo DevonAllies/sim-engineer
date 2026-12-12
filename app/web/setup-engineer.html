@@ -6492,46 +6492,86 @@ function dampShape(d){
 function dampImb(run, A){
   const D=A.damp||{}, ch=run.ch, tk=run.tick, out={};
   let secs=[]; try { secs=cornerSections(run,A); } catch(e){}
+  const label=ld=>{ let bi=-1, bd=1e9; secs.forEach((q,i)=>{ const dd=Math.abs(ld-q.at); if (dd<bd){ bd=dd; bi=i; } }); return bd<250?"T"+(bi+1):"straights"; };
   for (const c of ["LF","RF","LR","RR"]){ const d=D[c]; if (!d) continue;
     const bt=d.lsB+d.hsB, sr=d.p95B/(d.p95R||1), lsr=d.lsB/(d.lsR||1e-9), hsr=d.hsB/(d.hsR||1e-9);
     const lean = bt>=0.54 && sr<=0.92 ? "bump" : bt<=0.46 && sr>=1.08 ? "rebound" : null;
-    // where the big compressions happen: faster than 150 mm/s, one per 0.3 s, against the nearest corner
-    const v=ch[c+"shockVel"], dfl=ch[c+"shockDefl"]; let where=[], perLap=NaN;
+    // where the big compressions happen: faster than 150 mm/s, one per 0.3 s; by corner, and by 100 m of lap (to compare with other stints here)
+    const v=ch[c+"shockVel"], dfl=ch[c+"shockDefl"]; let where=[], perLap=NaN, bins={};
     if (v && dfl){ let sg=1, s=0; for (let i=1;i<A.idx.length-1;i+=3){ const j=A.idx[i]; s+=v[j]*(dfl[j+1]-dfl[j-1]); } if (s<0) sg=-1;
-      const W={}; let n=0, last=-1e9; for (const l of A.rep) for (let j=l.s;j<l.e;j++){ if (v[j]*sg>0.15 && j-last>tk*0.3){ last=j; n++; const ld=lapDist(run,j); let bi=-1, bd=1e9; secs.forEach((q,i)=>{ const dd=Math.abs(ld-q.at); if (dd<bd){ bd=dd; bi=i; } }); const k=bd<250?"T"+(bi+1):"straights"; W[k]=(W[k]||0)+1; } }
-      perLap=n/(A.rep.length||1); where=Object.entries(W).sort((a,b)=>b[1]-a[1]).map(([k,m])=>({k, share:m/(n||1), perLap:m/(A.rep.length||1)})); }
-    out[c]={bt, sr, lsr, hsr, lean, part: Math.abs(Math.log(lsr))>=Math.abs(Math.log(hsr)) ? "low" : "high", hs:d.hsB+d.hsR, perLap, where}; }
+      const W={}, nl=A.rep.length||1; let n=0, last=-1e9;
+      for (const l of A.rep) for (let j=l.s;j<l.e;j++){ if (v[j]*sg>0.15 && j-last>tk*0.3){ last=j; n++; const ld=lapDist(run,j), k=label(ld), b=Math.floor(ld/100); W[k]=(W[k]||0)+1; bins[b]=(bins[b]||0)+1; } }
+      perLap=n/nl; where=Object.entries(W).sort((a,b)=>b[1]-a[1]).map(([k,m])=>({k, share:m/(n||1), perLap:m/nl})); for (const b in bins) bins[b]=+(bins[b]/nl).toFixed(2); }
+    out[c]={bt, sr, lsr, hsr, lean, part: Math.abs(Math.log(lsr))>=Math.abs(Math.log(hsr)) ? "low" : "high", hs:d.hsB+d.hsR, perLap, where, bins}; }
   return out; }
-function dampImbRecord(A){ try { const I=dampImb({ch:{}, tick:60}, {damp:A.damp, idx:[], rep:[]}); return Object.fromEntries(Object.entries(I).map(([c,x])=>[c, {bt:+x.bt.toFixed(3), sr:+x.sr.toFixed(3), lean:x.lean}])); } catch(e){ return undefined; } }
+// the track itself: which way it turns, how much is banked, and how much of each shock's movement the turning, braking, banking and downforce explain
+function dampTrack(run, A){
+  if (A._dtrk!==undefined) return A._dtrk; const ch=run.ch, tk=run.tick, G=9.81, n=ch.Speed.length; if (!ch.LatAccel || !ch.LFshockDefl) return A._dtrk=null;
+  // which sign of lateral g is a right-hand corner: the outside wheels compress, so the left side compresses in a right-hander
+  let sc=0; for (let i=0;i<A.idx.length;i+=5){ const j=A.idx[i]; if (Math.abs(ch.LatAccel[j])>3) sc+=ch.LatAccel[j]*(ch.LFshockDefl[j]-ch.RFshockDefl[j]); }
+  const rightPos=sc>0; let tL=0, tR=0, bank=0, tot=0;
+  for (const j of A.idx){ tot++; const a=ch.LatAccel[j]; if (Math.abs(a)>0.5*G){ if ((a>0)===rightPos) tR++; else tL++; } if (ch.VertAccel && ch.VertAccel[j]>1.2*G && Math.abs(a)<0.6*G && ch.Speed[j]*3.6>150) bank++; }
+  const sm=(a,w)=>{ const o=new Float64Array(n), h=Math.max(1,Math.round(w*tk/2)); let s=0; for (let i=0;i<n;i++){ s+=a[i]; if (i>=2*h+1) s-=a[i-2*h-1]; o[Math.max(0,i-h)]=s/Math.min(i+1,2*h+1); } return o; };
+  const lat=sm(ch.LatAccel,0.3), lon=sm(ch.LongAccel||new Float64Array(n),0.3), vert=sm(ch.VertAccel||Float64Array.from({length:n},()=>G),0.3), v2=sm(Float64Array.from(ch.Speed,v=>v*v/1000),0.3);
+  const expl={}; const J=A.idx.filter((_,i)=>i%3===0);
+  for (const c of ["LF","RF","LR","RR"]){ const d=ch[c+"shockDefl"]; if (!d) continue; const ds=sm(d,0.3), cf=fitLS(J.map(j=>[lat[j],lon[j],vert[j]-G,v2[j]]), J.map(j=>ds[j])); if (!cf) continue;
+    const my=mean(J.map(j=>ds[j])); let ssr=0, sst=0; for (const j of J){ const p=cf[0]+cf[1]*lat[j]+cf[2]*lon[j]+cf[3]*(vert[j]-G)+cf[4]*v2[j]; ssr+=(ds[j]-p)**2; sst+=(ds[j]-my)**2; } expl[c]=sst>0?1-ssr/sst:NaN; }
+  const turn=tL+tR; return A._dtrk={left:turn?tL/turn:NaN, right:turn?tR/turn:NaN, cornering:tot?turn/tot:NaN, bank:tot?bank/tot:NaN, expl}; }
+function dampImbRecord(run, A){ try { const I=dampImb(run, A); return Object.fromEntries(Object.entries(I).map(([c,x])=>[c, {bt:+x.bt.toFixed(3), sr:+x.sr.toFixed(3), lean:x.lean, hits:+(+x.perLap||0).toFixed(1), bins:x.bins}])); } catch(e){ return undefined; } }
 function dampBalanceHTML(run, A){
   const I=dampImb(run,A), cs=Object.keys(I); if (!cs.length) return "";
+  const T=(()=>{ try { return dampTrack(run,A); } catch(e){ return null; } })();
   const pc=v=>Math.round(v*100)+"%", track=learnTrackOf(run), isP=!!findSet(run,(p,k)=>k.includes("heavespring")||k.includes("thirdspring"));
   const perCorner=c=>!!findDamp(run, c==="LF"?"leftfront":c==="RF"?"rightfront":c==="LR"?"leftrear":"rightrear", "lowspeedcompression");
   const axleName=c=>c[1]==="F"?"front":"rear", side=c=>c[0]==="L"?"left":"right";
-  // the same corner leaning the same way at other tracks (stored stints of this car)
-  const elsewhere=(c,lean)=>{ const L=Object.values(LEARN||{}).filter(r=>r.car===run.carPath && r.track!==track && r.dimb && r.dimb[c]); const tr=new Set(L.filter(r=>r.dimb[c].lean===lean).map(r=>r.trackName||r.track)); return {n:new Set(L.map(r=>r.track)).size, same:[...tr]}; };
+  // this track in your other stints (any car), and this car at your other tracks
+  const here=Object.values(LEARN||{}).filter(r=>r.track===track && r.dimb && r.id!==run.learnedId && r.date>=LEARN_CUTOFF);
+  const away=Object.values(LEARN||{}).filter(r=>r.car===run.carPath && r.track!==track && r.dimb && r.date>=LEARN_CUTOFF);
+  const trackLean=(c,lean)=>{ const L=here.filter(r=>r.dimb[c]); return {n:L.length, same:L.filter(r=>r.dimb[c].lean===lean).length, cars:new Set(L.map(r=>r.car)).size}; };
+  const elsewhere=(c,lean)=>{ const tr=new Set(away.filter(r=>r.dimb[c]&&r.dimb[c].lean===lean).map(r=>r.trackName||r.track)); return {n:new Set(away.filter(r=>r.dimb[c]).map(r=>r.track)).size, same:[...tr]}; };
+  // the usual hits at this track, per wheel and per 100 m, from your other stints here
+  const usual=c=>{ const L=here.filter(r=>r.car===run.carPath&&r.dimb[c]&&r.dimb[c].bins); if (!L.length) return null; const S={}; for (const r of L) for (const [b,v] of Object.entries(r.dimb[c].bins)) S[b]=(S[b]||0)+v/L.length; return {n:L.length, bins:S, perLap:mean(L.map(r=>r.dimb[c].hits||0))}; };
+  let secs=[]; try { secs=cornerSections(run,A); } catch(e){}
+  const label=b=>{ const ld=(+b+0.5)*100; let bi=-1, bd=1e9; secs.forEach((q,i)=>{ const dd=Math.abs(ld-q.at); if (dd<bd){ bd=dd; bi=i; } }); return bd<250?"T"+(bi+1):`${(ld/1000).toFixed(1)} km`; };
+  const outsideOf = s => !T||!Number.isFinite(T.left) ? null : (s==="right" ? T.left : T.right);   // the right wheels are on the outside in left-handers
   const items=[];
   for (const c of cs){ const x=I[c]; if (!x.lean) continue;
-    const mate=I[(c[0]==="L"?"R":"L")+c[1]], both=mate && mate.lean===x.lean, E=elsewhere(c,x.lean), adj=perCorner(c)?c:`${axleName(c)} (it sets both sides)`;
+    const mate=I[(c[0]==="L"?"R":"L")+c[1]], both=mate && mate.lean===x.lean, E=elsewhere(c,x.lean), N=trackLean(c,x.lean), adj=perCorner(c)?c:`${axleName(c)} (it sets both sides)`, out=outsideOf(side(c));
     const what = x.lean==="bump" ? `spends ${pc(x.bt)} of its time in bump and compresses more slowly than it extends (95% speeds ${fmt(A.damp[c].p95B,0)} / ${fmt(A.damp[c].p95R,0)} mm/s): its bump side is the stiffer one`
                                  : `spends ${pc(1-x.bt)} of its time in rebound and extends more slowly than it compresses (95% speeds ${fmt(A.damp[c].p95B,0)} / ${fmt(A.damp[c].p95R,0)} mm/s): its rebound side is the stiffer one, and a slow rebound can leave the wheel short of the road after a bump`;
     const fix = x.lean==="bump" ? `−1 ${x.part}-speed compression on the ${adj}` : `−1 ${x.part}-speed rebound on the ${adj}`;
     const alt = x.lean==="bump" ? `or +1 ${x.part}-speed rebound if the car is already soft enough in bump` : `or +1 ${x.part}-speed compression if you'd rather keep the rebound`;
+    const ctx=[]; if (Number.isFinite(out) && out>=0.55) ctx.push(`this track turns ${side(c)==="right"?"left":"right"} ${pc(out)} of the cornering time, so the ${side(c)} wheels are on the outside, loaded, most of the lap`);
+    if (T && T.bank>=0.05) ctx.push(`${pc(T.bank)} of the lap is banked`);
     let verdict, sure;
-    if (E.same.length){ verdict=`It does the same at ${E.same.join(", ")}, so it's the damper, not this track: <b>${fix}</b> (${alt}).`; sure=true; }
-    else if (both){ verdict=`Both ${axleName(c)} corners lean the same way, which points at the ${axleName(c)} dampers rather than one kerb: <b>${fix}</b> is worth a try (${alt}).${E.n?` Your stints at ${E.n} other track${E.n===1?"":"s"} don't show it, so check it here first.`:""}`; sure=E.n===0; }
-    else verdict=`Only the ${side(c)} side does it${E.n?` and not at your ${E.n} other track${E.n===1?"":"s"}`:""}, so it's most likely this track (long ${side(c)}-side loading, like banking or a long corner one way), not the damper. ${E.n?"Leave the clicks.":`Leave the clicks until a stint at another track shows whether ${c} does it there too.`}`;
+    if (N.n && N.same/N.n>=0.5) { verdict=`${N.same} of your ${N.n} other stint${N.n===1?"":"s"} here${N.cars>1?` (${N.cars} cars)`:""} lean the same way at ${c}: <b>it's the track</b>, leave the clicks.`; sure=false; }
+    else if (E.same.length){ verdict=`It does the same at ${E.same.join(", ")}${N.n?`, and your other stints here don't`:""}, so <b>it's the damper</b>: ${fix} (${alt}).`; sure=true; }
+    else if (both && !(N.n && N.same===0 && false)){ verdict=`Both ${axleName(c)} corners lean the same way, which points at the ${axleName(c)} dampers rather than one side of the track: <b>${fix}</b> is worth a try (${alt}).${E.n?` Your stints at ${E.n} other track${E.n===1?"":"s"} don't show it, so check it here first.`:""}`; sure=!E.n; }
+    else if (!perCorner(c)) verdict=`Only the ${side(c)} side does it, and both sides run the same ${axleName(c)} damper settings, so the difference comes from what that wheel sees, not the clicks${ctx.length?` (${ctx.join("; ")})`:""}${N.n&&N.same===0?`. Your other stints here don't lean, so check the line and kerbs on that side`:""}. Leave the clicks.`;
+    else verdict=`Only ${c} does it${ctx.length?` (${ctx.join("; ")})`:""}. ${E.n?"It doesn't at your other tracks, so it's most likely this track: leave the clicks.":`A stint at another track shows whether ${c} does it there too; until then leave the clicks.`}`;
     items.push({c, sure, html:`<b>${c}</b> ${what}. ${verdict}`}); }
-  // left against right on each axle: who takes more hits, and where
-  for (const ax of ["F","R"]){ const L=I["L"+ax], R=I["R"+ax]; if (!L || !R || !Number.isFinite(L.perLap) || !Number.isFinite(R.perLap)) continue;
+  // hits: against your other stints in this car here. All four up together = the car (ride height, springs, dampers); one wheel up = the line or kerbs on that side
+  const ratio={}; for (const c of cs){ const U=usual(c), x=I[c]; if (U && Number.isFinite(x.perLap) && U.perLap>0) ratio[c]=x.perLap/U.perLap; }
+  const rk=Object.keys(ratio); if (rk.length){ const m=median(rk.map(c=>ratio[c])), Ls=here.filter(r=>r.car===run.carPath&&r.setup);
+    const diffs=(()=>{ const now=Object.fromEntries((run.setupFlat||[]).map(e=>[e.path.replace(/^CarSetup\./,""),e.raw])), out=[]; if (!Ls.length) return out; const last=Ls.sort((p,q)=>(q.date||0)-(p.date||0))[0].setup;
+      for (const [k,v] of Object.entries(now)) if (/Spring|Heave|Third|Torsion|RideHeight|Damp|Bump|Rbd|Comp|Pushrod|Gap|Arb/i.test(k) && !LEARN_SKIP.test(k) && last[k]!==undefined && String(last[k]).trim()!==String(v).trim()) out.push(`${learnLabel("CarSetup."+k)} ${String(last[k]).trim()} → ${String(v).trim()}`); return out.slice(0,6); })();
+    if (m>=1.25 || m<=0.8) items.push({c:"all", sure:false, html:`<b>All four wheels take ${m>=1 ? fmt(m,1)+"× as many big hits as" : "only "+Math.round(m*100)+"% of the big hits of"}</b> your other stint${Ls.length===1?"":"s"} in this car here (${rk.map(c=>`${c} ${fmt(I[c].perLap,0)} against ${fmt(usual(c).perLap,0)}`).join(", ")} a lap). Same car, same track, every wheel: that's the setup, not the line${diffs.length?`. What changed since your last stint here: ${diffs.join("; ")}`:""}. ${m>=1 ? "More hits means the car is sitting lower over the bumps or is stiffer: if the floor or skids touch more too (Aero page), raise the ride height a little or soften high-speed compression." : "Fewer hits means the car is riding higher or softer over the bumps: fine if the floor and lap time held up."}`});
+    for (const c of rk){ const rel=ratio[c]/m, x=I[c], U=usual(c); if (rel<1.3 && rel>0.75) continue;
+      const lab={}; for (const [bn,v] of Object.entries(x.bins)){ const k=label(bn); lab[k]=(lab[k]||0)+v-(U.bins[bn]||0)*m; }
+      const extra=Object.entries(lab).filter(([k,d])=>d>=0.8).sort((p,q)=>q[1]-p[1]).slice(0,3);
+      items.push({c, sure:false, html: rel>=1.3 ? `<b>${c} takes more hits than the other wheels would suggest</b> (${fmt(x.perLap,1)} a lap against ${fmt(U.perLap*m,1)} expected from your other stints here)${extra.length?`, the extra at ${extra.map(([k,d])=>`${k} (+${fmt(d,1)} a lap)`).join(", ")}`:""}. Only that wheel, so it's the line or a kerb on that side: take less of it, or ${perCorner(c)?`soften ${c}'s high-speed compression a click if the kerb is worth the time`:"accept it: the dampers on this car are set per axle"}.`
+        : `<b>${c} takes fewer hits than usual</b> (${fmt(x.perLap,1)} a lap against ${fmt(U.perLap*m,1)} expected): less kerb on that side than in your other stints here.`}); } }
+  if (!rk.length) for (const ax of ["F","R"]){ const L=I["L"+ax], R=I["R"+ax]; if (!L || !R || !Number.isFinite(L.perLap) || !Number.isFinite(R.perLap)) continue;
     const hi=L.perLap>=R.perLap?"L"+ax:"R"+ax, lo=hi[0]==="L"?"R"+ax:"L"+ax, H=I[hi], O=I[lo]; if (H.perLap<3 || H.perLap<O.perLap*1.3) continue;
     const extra=H.where.filter(w=>w.k!=="straights").map(w=>({k:w.k, d:w.perLap-((O.where.find(o=>o.k===w.k)||{}).perLap||0)})).filter(w=>w.d>=0.8).sort((a,b)=>b.d-a.d).slice(0,3);
-    items.push({c:hi, sure:false, html:`<b>${hi} takes more hits than ${lo}</b>: ${fmt(H.perLap,1)} big compressions a lap (over 150 mm/s) against ${fmt(O.perLap,1)}${extra.length?`, the extra ones at ${extra.map(w=>`${w.k} (+${fmt(w.d,1)} a lap)`).join(", ")}`:""}. That's the line, kerbs or the track surface on that side, not a damper fault. ${perCorner(hi)?`This car has a damper per corner, so −1 high-speed compression on ${hi} alone softens just those hits if you need the kerbs.`:`The ${ax==="F"?"front":"rear"} dampers set both sides together, so if those kerbs are worth the time, soften high-speed compression a click for the ${ax==="F"?"front":"rear"} and check the other side still holds the platform; otherwise take less of the kerb there.`}`}); }
-  const note=`<p class="muted" style="font-size:12px;margin:6px 0 0" data-keep>How it's read: over a lap each shock compresses as far as it extends, so a corner that spends more of its time in bump <i>and</i> compresses more slowly has the stiffer bump side (and the other way round); both have to agree before it counts. Low or high speed is whichever part leans more (under / over 40 mm/s). The track can do the same thing (banking or a long corner one way loads one side slowly), so a click is only called sure when the same corner leans the same way at another track, from your stints stored since this update.${isP?" On this car the dampers are set per axle, front and rear.":""}</p>`;
-  return `<section><h2>Damper balance <small>what's uneven, where it comes from, and what to change</small></h2>
-    ${items.length?`<ul style="margin:0 0 0 18px;line-height:1.6" data-keep>${items.sort((a,b)=>b.sure-a.sure).map(i=>`<li data-keep>${i.sure?"":""}${i.html}</li>`).join("")}</ul>`:`<p style="margin:0" data-keep>Bump and rebound are in proportion on all four corners, and left and right take about the same number of hits. Nothing to change on the dampers for balance.</p>`}
-    <div class="tablewrap" style="margin-top:8px"><table style="font-size:12px"><tr><th></th><th>Time in bump</th><th>95% speed bump / rebound</th><th>Leans</th><th>Big hits a lap</th><th>Where</th></tr>
-      ${cs.map(c=>{ const x=I[c]; return `<tr><td><b>${c}</b></td><td>${pc(x.bt)}</td><td>${fmt(A.damp[c].p95B,0)} / ${fmt(A.damp[c].p95R,0)} mm/s</td><td class="${x.lean?"warn":"ok"}">${x.lean?`to ${x.lean} (${x.part} speed)`:"in proportion"}</td><td>${fmt(x.perLap,1)}</td><td style="font-size:11px">${x.where.slice(0,3).map(w=>`${w.k} ${pc(w.share)}`).join(", ")}</td></tr>`; }).join("")}</table></div>
+    items.push({c:hi, sure:false, html:`<b>${hi} takes more hits than ${lo}</b>: ${fmt(H.perLap,1)} big compressions a lap (over 150 mm/s) against ${fmt(O.perLap,1)}${extra.length?`, the extra ones at ${extra.map(w=>`${w.k} (+${fmt(w.d,1)} a lap)`).join(", ")}`:""}${(()=>{ const o=outsideOf(hi[0]==="L"?"left":"right"); return Number.isFinite(o)&&o>=0.55?` (this track turns ${hi[0]==="L"?"right":"left"} ${pc(o)} of the cornering time, so the ${hi[0]==="L"?"left":"right"} wheels are on the outside most of the lap)`:""; })()}. That's the line, kerbs or the track surface on that side, not a damper fault. ${perCorner(hi)?`This car has a damper per corner, so −1 high-speed compression on ${hi} alone softens just those hits if you need the kerbs.`:`The ${ax==="F"?"front":"rear"} dampers set both sides together, so if those kerbs are worth the time, soften high-speed compression a click for the ${ax==="F"?"front":"rear"} and check the other side still holds the platform; otherwise take less of the kerb there.`}`}); }
+  const ex=T?cs.map(c=>T.expl[c]).filter(Number.isFinite):[];
+  const prof = T ? `<p style="margin:0 0 8px;font-size:13px" data-keep><b>This track:</b> ${Number.isFinite(T.left)?`turns left ${pc(T.left)} and right ${pc(T.right)} of the cornering time`:""}${T.bank>=0.02?`, ${pc(T.bank)} of the lap banked (fast and pressed down with little cornering g)`:""}. ${ex.length?`The turning, braking, banking and downforce account for ${pc(Math.min(...ex))}–${pc(Math.max(...ex))} of where each shock sits, but they move it slowly; the bump / rebound balance below comes from the faster movement over the surface, which is what the dampers control.`:""} ${here.length?`Compared with your ${here.length} other stint${here.length===1?"":"s"} here (${new Set(here.map(r=>r.car)).size} car${new Set(here.map(r=>r.car)).size===1?"":"s"}): any car for how the track loads each wheel, this car for how often it hits.`:"No other stints stored here yet: once there are, each wheel is compared with this track's usual."}</p>` : "";
+  const note=`<p class="muted" style="font-size:12px;margin:6px 0 0" data-keep>How it's read: over a lap each shock compresses as far as it extends, so a corner that spends more of its time in bump <i>and</i> compresses more slowly has the stiffer bump side (and the other way round); both have to agree before it counts. A click is only called the damper when the same corner leans the same way at another track and not in your other stints here; when other stints here lean the same way, it's the track.${isP?" On this car the dampers are set per axle, front and rear.":""}</p>`;
+  return `<section><h2>Damper balance <small>what's uneven, against this track, and what to change</small></h2>${prof}
+    ${items.length?`<ul style="margin:0 0 0 18px;line-height:1.6" data-keep>${items.sort((a,b)=>b.sure-a.sure).map(i=>`<li data-keep>${i.html}</li>`).join("")}</ul>`:`<p style="margin:0" data-keep>Bump and rebound are in proportion on all four corners, and the hits are as usual. Nothing to change on the dampers for balance.</p>`}
+    <div class="tablewrap" style="margin-top:8px"><table style="font-size:12px"><tr><th></th><th>Time in bump</th><th>95% speed bump / rebound</th><th>Leans</th><th>Big hits a lap</th>${cs.some(c=>usual(c))?"<th>Usual here</th>":""}<th>Where</th></tr>
+      ${cs.map(c=>{ const x=I[c], U=usual(c); return `<tr><td><b>${c}</b></td><td>${pc(x.bt)}</td><td>${fmt(A.damp[c].p95B,0)} / ${fmt(A.damp[c].p95R,0)} mm/s</td><td class="${x.lean?"warn":"ok"}">${x.lean?`to ${x.lean} (${x.part} speed)`:"in proportion"}</td><td>${fmt(x.perLap,1)}</td>${cs.some(q=>usual(q))?`<td>${U?fmt(U.perLap,1):"–"}</td>`:""}<td style="font-size:11px">${x.where.slice(0,3).map(w=>`${w.k} ${pc(w.share)}`).join(", ")}</td></tr>`; }).join("")}</table></div>
     ${note}</section>`; }
 // ---------- anti-roll bars and springs: how the car will handle with other settings ----------
 // Roll-stiffness split: the share of the car's roll stiffness at the front decides where the weight goes in a corner
@@ -6856,7 +6896,7 @@ function learnRecord(run, A, opts){
     clim: (()=>{ try { return stintClimate(run, A); } catch(e){ return null; } })(),
     pr: (()=>{ try { return prRecord(pitchRoll(run, A)); } catch(e){ return null; } })(),
     dh: A.damp&&A.damp.LF ? Object.fromEntries(Object.entries(A.damp).map(([c,d])=>[c, histPct(d.hist).map(v=>+v.toFixed(2))])) : undefined,   // damper histograms (% per 10 mm/s), to draw later stints against
-    dimb: A.damp&&A.damp.LF ? dampImbRecord(A) : undefined,   // each corner's bump / rebound lean, to tell a damper fault from the track
+    dimb: A.damp&&A.damp.LF ? dampImbRecord(run, A) : undefined,   // each corner's bump / rebound lean, to tell a damper fault from the track
     dsd: A.damp&&A.damp.LF ? Object.fromEntries(Object.entries(A.damp).map(([c,d])=>[c, +d.sd.toFixed(1)])) : undefined,
     dhs: A.damp&&A.damp.LF ? Object.fromEntries(Object.entries(A.damp).map(([c,d])=>[c, +(d.hsB+d.hsR).toFixed(3)])) : undefined,   // pitch and roll gradients with the suspension settings, to show what setup changes did   // measured track / air temperature and time of day during the stint (night stints)
     wearUsed: A.wear && A.wear.laps>0 ? {laps:A.wear.laps, F:num(Math.max(...["LF","RF"].filter(c=>A.wear.t[c]).map(c=>100-A.wear.t[c].min))), R:num(Math.max(...["LR","RR"].filter(c=>A.wear.t[c]).map(c=>100-A.wear.t[c].min)))} : null,
