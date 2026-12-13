@@ -300,6 +300,14 @@ const PROFILES = {
     wb:2.459, track:1.60, frontRH:null, rearRH:null, rhTol:2.5, wingBal:{f:1, r:2},
     springsKeepRH:false, minPress:159, minSplitter:0, rhHow:"Ride heights are set with the spring perch offsets (the springs themselves are fixed).",
     limits: [ {test:(p,k)=>k==="startingpressure", min:159, max:400} ] },
+  lamborghinitemerariogt3: { name:"Lamborghini Temerario GT3",
+    wb:2.65, track:1.62, frontRH:null, rearRH:null, rhTol:2.5, wingBal:{f:1, r:2},
+    springsKeepRH:false, minPress:159, minSplitter:0, rhHow:"",
+    limits: [
+      {test:(p,k)=>k==="camber", min:-4.0, max:0},              // GT3: no more than -4.0 deg camber
+      {test:(p,k)=>k==="diffpreload", min:0, max:130},           // garage maximum 130 Nm
+      {test:(p,k)=>k==="startingpressure", min:159, max:400},
+    ] },
   _default: { wb: 2.65, track: 1.62, frontRH: null, rearRH: null, rhTol: 2.5, wingBal:{f:1, r:2}, springsKeepRH:false }
 };
 const profileOf = run => PROFILES[run.carPath] || PROFILES._default;
