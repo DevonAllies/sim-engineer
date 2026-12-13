@@ -318,6 +318,66 @@ function raceLapsTimed(sec, lap, perTank, pit){ if (!(sec>0) || !(lap>0)) return
   for (let i=0;i<5;i++){ const st=perTank>0 ? Math.max(0, Math.ceil(laps/perTank)-1) : 0; if (i && st===stops) break; stops=st; laps=Math.floor(Math.max(0, sec-stops*(pit||0))/lap)+1; }
   return {laps, stops}; }
 // fuel for a timed race: laps × fuel a lap + 3%, plus the formation lap (about half a lap's fuel at pace-car speed) and one lap in reserve
+// ---------- pit stops measured from the recording ----------
+// Each pass down the pit lane: from where you start slowing for the pit entry to where you're back at full speed after the exit,
+// against the same stretch on a typical clean lap of the same recording. The standing time is split off, so the "lane loss" is
+// the cost of stopping with no service at all (track-specific), and refuelling is litres ÷ the car's measured fill rate.
+function pitStopsOf(run){
+  const ch=run.ch, P=ch.LapDistPct, V=ch.Speed, PR=ch.OnPitRoad, OT=ch.IsOnTrack, FL=ch.FuelLevel, SF=ch.PitSvFlags;
+  const n=V?V.length:0, dt=1/(run.tick||60), L=(parseFloat((run.info.WeekendInfo||{}).TrackLength)||0)*1000;
+  if (!n || !P || !PR || !(L>0)) return [];
+  const cross=[]; for (let j=1;j<n;j++) if (P[j-1]>0.9 && P[j]<0.1) cross.push(j);
+  let clean=[]; for (let i=0;i<cross.length-1;i++){ const a=cross[i], b=cross[i+1]; let ok=true;
+    for (let j=a+1;j<b;j++){ if (PR[j] || (OT&&!OT[j]) || V[j]<5){ ok=false; break; } const d=P[j]-P[j-1]; if (d<-0.001 || d>0.01){ ok=false; break; } }
+    if (ok && (b-a)*dt>20) clean.push([a,b]); }
+  if (clean.length){ const best=Math.min(...clean.map(([a,b])=>b-a)); clean=clean.filter(([a,b])=>b-a<=best*1.07); }
+  if (clean.length<2) return [];
+  const G=1000, T=[], S=[];
+  for (const [a,b] of clean){ const t=new Float64Array(G+1), v=new Float64Array(G+1); let k=a;
+    for (let g=0;g<=G;g++){ const x=g/G; while (k<b-1 && P[k+1]<x) k++; t[g]=(k-a)*dt; v[g]=V[k]; } t[G]=(b-a)*dt; T.push(t); S.push(v); }
+  const gi=x=>Math.round((((x%1)+1)%1)*G), refV=new Float64Array(G+1); for (let g=0;g<=G;g++) refV[g]=median(S.map(v=>v[g]));
+  const span=(x0,x1)=>median(T.map(t=>{ let d=t[gi(x1)]-t[gi(x0)]; if (d<0) d+=t[G]; return d; }));
+  const step=(x0,x1)=>{ let d=x1-x0; if (d<-0.5) d+=1; else if (d<0) d=0; return d*L; };
+  const out=[];
+  for (let j=1;j<n;j++){
+    if (!(!PR[j-1] && PR[j] && V[j]>10)) continue;
+    let c=j; while (c<n && PR[c]) c++; if (c>=n || (OT&&!OT[c]) || V[c]<10){ j=c; continue; }
+    let a=j, back=0; while (a>1 && back<800){ if (V[a]>=0.95*refV[gi(P[a])]) break; back+=step(P[a-1],P[a]); a--; }
+    let e=c, fwd=0; while (e<n-1 && fwd<1500){ if (V[e]>=0.95*refV[gi(P[e])] && fwd>50) break; fwd+=step(P[e],P[e+1]); e++; }
+    let jump=false; for (let k=a+1;k<=e;k++){ let d=P[k]-P[k-1]; if (d<-0.5) d+=1; if (Math.abs(d)>0.02){ jump=true; break; } }
+    if (jump || back>=800 || fwd>=1500){ j=c; continue; }   // a tow, a reset or a slow lap around it: no clean comparison
+    let stand=0, s0=-1, s1=-1; for (let k=j;k<c;k++) if (V[k]<0.3){ stand++; if (s0<0) s0=k; s1=k; }
+    let fuelT=0, fl=0; if (FL && s0>0){ let last=s0; for (let k=s0+1;k<=s1;k++) if (FL[k]>FL[k-1]+1e-4) last=k; fuelT=(last-s0)*dt; fl=Math.max(0, FL[c]-FL[j]); }
+    let flags=0; if (SF) for (let k=j;k<(s1>0?s1:c);k+=6) flags|=SF[k];
+    const loss=(e-a)*dt - span(P[a],P[e]), st=stand*dt, r1=x=>Math.round(x*10)/10;
+    out.push({stop:st>0.5, loss:r1(loss), drive:r1(loss-st), stand:r1(st), lane:r1((c-j)*dt), entry:s0>0?r1((s0-a)*dt):null, exit:s1>0?r1((e-s1)*dt):null,
+      fuel:r1(fl), fuelT:r1(fuelT), tyres:st>0.5 && (flags&15)!==0, repair:st>0.5 && (flags&64)!==0, at:ch.SessionTime?Math.round(ch.SessionTime[j]):null});
+    j=c; }
+  return out; }
+// every pit stop measured, kept per recording (so the older recordings count too)
+const PITS_KEY="se.pits1";
+function pitStore(){ try { return JSON.parse(localStorage.getItem(PITS_KEY)||"{}"); } catch(e){ return {}; } }
+function pitStoreAdd(run, stops){ if (!run || !run.srcName || !run.carPath) return; const R=pitStore();
+  R[run.srcName]={car:run.carPath, track:learnTrackOf(run), date:Date.now(), short:run.short||run.srcName, stops:stops||[]}; try { localStorage.setItem(PITS_KEY, JSON.stringify(R)); } catch(e){} }
+// lane loss at this track (any car: it's the pit lane and the speed limit), and this car's refuelling rate and tyre time
+function pitModel(track, car, run){
+  const R=pitStore(), all=[];
+  for (const [k,r] of Object.entries(R)) for (const p of (r.stops||[])) all.push(Object.assign({car:r.car, track:r.track, short:r.short, file:k}, p));
+  if (run && run.A && run.A.pitStops && run.srcName && !R[run.srcName]) for (const p of run.A.pitStops) all.push(Object.assign({car:run.carPath, track:learnTrackOf(run), short:run.short, file:run.srcName}, p));
+  const here=all.filter(p=>p.track===track), st=here.filter(p=>p.stop), thru=here.filter(p=>!p.stop);
+  const fu=all.filter(p=>p.car===car && p.fuel>=5 && p.fuelT>2), ty=all.filter(p=>p.car===car && p.tyres && !p.repair && p.fuel>=5);
+  return {here, all, drive:st.length?median(st.map(p=>p.drive)):NaN, nDrive:st.length, thru:thru.length?median(thru.map(p=>p.loss)):NaN, nThru:thru.length,
+    ...(()=>{ // fill time = a fixed start + litres × seconds per litre, from this car's refuels (median of the slopes between pairs, so one odd stop can't move it)
+      if (!fu.length) return {rate:NaN, t0:0, nRate:0};
+      const sl=[]; for (let i=0;i<fu.length;i++) for (let j=i+1;j<fu.length;j++){ const dL=fu[j].fuel-fu[i].fuel; if (Math.abs(dL)>=10) sl.push((fu[j].fuelT-fu[i].fuelT)/dL); }
+      let k=sl.length?median(sl):median(fu.map(p=>p.fuelT/p.fuel)); if (!(k>0)) k=median(fu.map(p=>p.fuelT/p.fuel));
+      const t0=sl.length?Math.max(0, median(fu.map(p=>p.fuelT-k*p.fuel))):0; return {rate:1/k, t0, nRate:fu.length}; })(), tyreX:ty.length?median(ty.map(p=>Math.max(0,p.stand-p.fuelT))):NaN, nTyre:ty.length}; }
+// seconds one stop costs: measured lane loss + litres ÷ fill rate (+ the measured tyre time), unless you've typed your own
+function pitSecs(track, car, litres, tyres, run){
+  const M=pitModel(track, car, run), tyT=RACE.tyreLoss!=null && RACE.tyreLoss!=="" && Number.isFinite(+RACE.tyreLoss) ? +RACE.tyreLoss : Number.isFinite(M.tyreX) ? M.tyreX : 0;
+  if (!RACE.pitManual && Number.isFinite(M.drive) && M.rate>0) return {s:M.drive + (litres>0 ? M.t0 + litres/M.rate : 0) + (tyres?tyT:0), M, measured:true, tyT};
+  return {s:(+RACE.pitLoss||60) + (tyres?tyT:0), M, measured:false, tyT}; }
+const pitTxt = P => P.measured ? `${fmt(P.M.drive,1)} s in the pit lane + refuelling at ${fmt(P.M.rate,2)} L/s (measured)` : `${+RACE.pitLoss||60} s a stop (${RACE.pitManual?"your setting":"not measured here yet"})`;
 const RACE_FUEL = (laps, burn) => laps*burn*1.03 + 0.5*burn + burn;
 const SETTINGS_DEF = [
   ["wb","Wheelbase (m)"],["track","Rear track (m)"],["frontRH","Front dynamic RH target (mm)"],
@@ -475,7 +535,7 @@ const WANT = ["SessionTime","Lap","LapDistPct","LapDist","Speed","Throttle","Thr
  "LFtempL","LFtempM","LFtempR","RFtempL","RFtempM","RFtempR","LRtempL","LRtempM","LRtempR","RRtempL","RRtempM","RRtempR",
  "LFwearL","LFwearM","LFwearR","RFwearL","RFwearM","RFwearR","LRwearL","LRwearM","LRwearR","RRwearL","RRwearM","RRwearR",
  "dcBrakeBias","dcTractionControl","dcABS","FuelLevel","LapLastLapTime","LapBestLapTime","LapDeltaToBestLap","PlayerCarInPitStall",
- "TrackWetness","Precipitation","WeatherDeclaredWet","PlayerTireCompound","AirTemp","TrackTempCrew","SessionTimeOfDay","SolarAltitude"];   // wet or dry, and which tyres: models learn each separately
+ "TrackWetness","Precipitation","PitSvFlags","WeatherDeclaredWet","PlayerTireCompound","AirTemp","TrackTempCrew","SessionTimeOfDay","SolarAltitude"];   // wet or dry, and which tyres: models learn each separately
 
 function cstr(bytes){ let s=""; for(const b of bytes){ if(!b) break; s+=String.fromCharCode(b);} return s; }
 
@@ -981,6 +1041,7 @@ function analyze(run){
     }
     A.outLapInfo = out;
   }
+  try { A.pitStops = pitStopsOf(run); } catch(e){ A.pitStops = []; }
 
   // ---- dampers: shock velocity histograms per corner ----
   A.damp = {};
@@ -1686,7 +1747,7 @@ function suggest(run, A){
   const di = run.info.DriverInfo||{}, tank = (parseFloat(di.DriverCarFuelMaxLtr)||0) * (parseFloat(di.DriverCarMaxFuelPct)||1);
   if (fuelE && Number.isFinite(A.fuelPerLap) && Number.isFinite(A.lapMed)){
     const Q = RACE.type==="qual", fly = Math.max(1, RACE.qualLaps||2), OL = A.outLapInfo;
-    const pitS = +RACE.pitLoss||60, RL = Q ? null : raceLapsTimed(RACE.minutes*60, A.lapMed, tank>0 ? Math.floor(tank/A.fuelPerLap)-1 : 0, pitS), laps = Q ? fly : RL.laps;
+    const perT = tank>0 ? Math.floor(tank/A.fuelPerLap)-1 : 0, PS = pitSecs(learnTrackOf(run), run.carPath, perT*A.fuelPerLap, false, run), pitS = Math.round(PS.s), RL = Q ? null : raceLapsTimed(RACE.minutes*60, A.lapMed, perT, pitS), laps = Q ? fly : RL.laps;
     // qualifying: the out lap (measured from the pit box to the line, or a full lap if it isn't in this run) + flying laps + 3% + 1 L
     const outFuel = OL ? OL.fuel : A.fuelPerLap;
     let need = Q ? Math.ceil(outFuel + fly*A.fuelPerLap*1.03 + 1) : Math.ceil(RACE_FUEL(laps, A.fuelPerLap));   // race: +3%, the formation lap and one lap reserve
@@ -1697,7 +1758,7 @@ function suggest(run, A){
       const outTxt = OL ? `Out lap measured in this run: ${fmt(OL.frac,2)} of a lap from the pit box to the line, ${fmt(OL.fuel,1)} L` : `No out lap in this run, so a full out lap (${fmt(A.fuelPerLap,1)} L) is assumed to be safe`;
       add(2,"Fuel",`Fuel for ${Q ? `qualifying (out lap + ${fly} flying lap${fly>1?"s":""})` : `a ${RACE.minutes}-minute ${M.label}`}: ${need} L${stops?` (${stops} stop${stops>1?"s":""} needed)`:""}`,
         [O(`Fuel level → ${need} L`, CS(fuelE, `${need.toFixed(1)} L`))],
-        `${Q ? `${outTxt}; ${fly} flying lap${fly>1?"s":""} × ${fmt(A.fuelPerLap,2)} L + 3% + 1 L reserve. Every litre you don't carry makes the car lighter and quicker` : `${laps} laps (${RACE.minutes} min at ${fmtTime(A.lapMed)}, finishing the lap you're on when the clock runs out${RL&&RL.stops?`, less ${RL.stops} pit stop${RL.stops>1?"s":""} of ${pitS} s`:""}) × ${fmt(A.fuelPerLap,2)} L per lap + 3% + the formation lap (about half a lap) + 1 lap reserve`}${tank?`, tank ${fmt(tank,0)} L`:""}. That is ${kg>0?"+":""}${fmt(kg,1)} kg, so the car will sit ${kg>0?"lower":"higher"}: after changing fuel the garage ride heights move, so set them back to the values on this sheet (and check it still passes tech).${RACE.type==="sprint"?" iRacing's sprint setups use about 50% fuel.":""}`,
+        `${Q ? `${outTxt}; ${fly} flying lap${fly>1?"s":""} × ${fmt(A.fuelPerLap,2)} L + 3% + 1 L reserve. Every litre you don't carry makes the car lighter and quicker` : `${laps} laps (${RACE.minutes} min at ${fmtTime(A.lapMed)}, finishing the lap you're on when the clock runs out${RL&&RL.stops?`, less ${RL.stops} pit stop${RL.stops>1?"s":""} of ${pitS} s: ${pitTxt(PS)}`:""}) × ${fmt(A.fuelPerLap,2)} L per lap + 3% + the formation lap (about half a lap) + 1 lap reserve`}${tank?`, tank ${fmt(tank,0)} L`:""}. That is ${kg>0?"+":""}${fmt(kg,1)} kg, so the car will sit ${kg>0?"lower":"higher"}: after changing fuel the garage ride heights move, so set them back to the values on this sheet (and check it still passes tech).${RACE.type==="sprint"?" iRacing's sprint setups use about 50% fuel.":""}`,
         `Fuel use measured over the laps used; median lap ${fmtTime(A.lapMed)}.`, "high");
     }
   }
@@ -3000,7 +3061,7 @@ function evPlan(e, D, opts){
     fuel:W(L,r=>r.fuel), coast:W(L,r=>r.lc&&Number.isFinite(r.lc.perLap)?r.lc.perLap:NaN), perS:W(L,r=>r.lc&&Number.isFinite(r.lc.fuelPerS)?r.lc.fuelPerS:NaN),
     hist:L.every(r=>r.hist), zones:(()=>{ const Z=L.filter(r=>r.lc&&Array.isArray(r.lc.zones)).sort((a,b)=>(b.laps||0)-(a.laps||0)); return Z.length?Z[0].lc.zones:[]; })(), wearF:W(L,r=>r.wearF), wearR:W(L,r=>r.wearR), tank:Math.max(0,...L.map(r=>+r.tankL||0))})).sort((a,b)=>a.med-b.med);
   const tank=+opts.tank || Math.max(0,...drivers.map(d=>d.tank)) || NaN, fuel=Math.max(...drivers.map(d=>d.fuel).filter(Number.isFinite)), lap=median(drivers.map(d=>d.med).filter(Number.isFinite));
-  const margin=+opts.margin||1, hrs=+opts.hours||+e.hours||0, pit=+opts.pit||60, order=(opts.order&&opts.order.length?opts.order:opts.inDrivers&&opts.inDrivers.length?opts.inDrivers:drivers.map(d=>d.driver)).filter(Boolean), AV=opts.avail||{};
+  const margin=+opts.margin||1, hrs=+opts.hours||+e.hours||0, pit=+opts.pit||(e.track&&e.car ? pitSecs(e.track, e.car, tank>0&&fuel>0?(Math.floor(tank/fuel-margin))*fuel:0, false).s : 60), order=(opts.order&&opts.order.length?opts.order:opts.inDrivers&&opts.inDrivers.length?opts.inDrivers:drivers.map(d=>d.driver)).filter(Boolean), AV=opts.avail||{};
   const lapsRace=+opts.laps||+e.laps||0;
   if (!(tank>0) || !(fuel>0) || !(lap>0) || !(hrs>0 || lapsRace>0)) return {drivers, tank, fuel, lap, stints:[], why:!(hrs>0||lapsRace>0)?"Set the race length.":!(tank>0)?"Set the tank size.":"No stints in this car at this track yet, from you or your teammates: drive a few laps and the plan fills in."};
   const perTank=Math.floor(tank/fuel - margin), raceLaps=lapsRace>0 ? lapsRace : raceLapsTimed(hrs*3600, lap, perTank, pit).laps, nSt=Math.ceil(raceLaps/Math.max(1,perTank)), stints=[]; let left=raceLaps, at=1;
@@ -3117,7 +3178,7 @@ async function renderEvents(){
           return `<h3 style="font-size:14px;margin:10px 0 4px">Lift and coast, corner by corner</h3><div class="tablewrap"><table style="font-size:12px"><tr><th>Corner</th>${D2.map(d=>`<th>${esc(d.driver)}</th>`).join("")}</tr>${rows}</table></div>
             <p class="muted" style="font-size:12px;margin:4px 0">Where each driver comes off the throttle before braking, and for how long. Copy the earlier lifts of whoever saves fuel without losing time; for braking points, load their lap in GP or Compare.</p>`; })()}`:""}
       <h3 style="font-size:14px;margin:10px 0 4px">Start plan</h3>
-      <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center;font-size:13px">Race <input id="evhours" type="number" step="0.5" min="0" value="${+EV_OPT.hours||active.hours||""}" style="width:60px"> h · Tank <input id="evtank" type="number" min="0" value="${+EV_OPT.tank||(Number.isFinite(P.tank)?Math.round(P.tank):"")}" style="width:60px"> L · Safety margin <input id="evmargin" type="number" step="0.5" min="0" value="${+EV_OPT.margin||1}" style="width:50px"> laps · Pit loss <input id="evpit" type="number" min="0" value="${+EV_OPT.pit||60}" style="width:55px"> s · Driver order <input id="evorder" value="${esc((EV_OPT.order||P.drivers.map(d=>d.driver)).join(", "))}" style="width:220px"></div>
+      <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center;font-size:13px">Race <input id="evhours" type="number" step="0.5" min="0" value="${+EV_OPT.hours||active.hours||""}" style="width:60px"> h · Tank <input id="evtank" type="number" min="0" value="${+EV_OPT.tank||(Number.isFinite(P.tank)?Math.round(P.tank):"")}" style="width:60px"> L · Safety margin <input id="evmargin" type="number" step="0.5" min="0" value="${+EV_OPT.margin||1}" style="width:50px"> laps · Pit loss <input id="evpit" type="number" min="0" value="${+EV_OPT.pit||""}" placeholder="measured" title="Seconds a stop costs. Leave it empty to use the pit stops measured at this track (lane loss + refuelling)" style="width:70px"> s · Driver order <input id="evorder" value="${esc((EV_OPT.order||P.drivers.map(d=>d.driver)).join(", "))}" style="width:220px"></div>
       <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center;font-size:13px;margin-top:6px"><b>Your availability</b> stints I can drive <input id="evavst" value="${esc(myAv.stints||"")}" placeholder="e.g. 1-3, 6 (empty: any)" style="width:170px"> · most stints for me <input id="evavmax" type="number" min="0" value="${+myAv.max||""}" placeholder="any" style="width:55px"> <button class="ghost" id="evavsave" style="padding:2px 10px">Save</button>
         <span class="muted" style="font-size:12px">${Object.keys(avail).length?`Set by: ${Object.entries(avail).map(([n,a])=>`${esc(n)} (${a.raw.stints||"any"}${a.raw.max?`, max ${a.raw.max}`:""})`).join(", ")}`:"Nobody has set availability yet."}</span></div>
       ${P.stints.length?`<p style="margin:6px 0;font-size:13px">${P.raceLaps} laps at ${fmtTime(P.lap)} (the team's typical lap), ${fmt(P.fuel,2)} L a lap (the thirstiest driver, to be safe), so <b>${P.perTank} laps a tank</b>, <b>${P.stops} stop${P.stops===1?"":"s"}</b> (about ${Math.round(P.pitTime)} s in the pits).</p>
@@ -3160,7 +3221,7 @@ async function renderEvents(){
       ev={name, car:typed?(evCarId(carName)||""):c.car, carName, track:typed?(evTrackId(trackName)||""):c.track, trackName, date, hours, laps}; }
     const id=evId(); await window.se.eventCreate(Object.assign({v:1, id, by:me||"someone", created:Date.now()}, ev));
     await window.se.eventRespond(id, "join"); if (window.se.eventReply) await window.se.eventReply(id, me||"someone", "in"); EV_FORM={}; await teamLoadCfg(); TEAMREF={}; renderEvents(); };
-  const opt=()=>{ EV_OPT={hours:+$("#evhours").value||0, tank:+$("#evtank").value||0, margin:+$("#evmargin").value||1, pit:+$("#evpit").value||60, order:$("#evorder").value.split(",").map(s=>s.trim()).filter(Boolean)}; renderEvents(); };
+  const opt=()=>{ EV_OPT={hours:+$("#evhours").value||0, tank:+$("#evtank").value||0, margin:+$("#evmargin").value||1, pit:+$("#evpit").value||0, order:$("#evorder").value.split(",").map(s=>s.trim()).filter(Boolean)}; renderEvents(); };
   for (const id of ["evhours","evtank","evmargin","evpit","evorder"]){ const el=$("#"+id); if (el) el.onchange=opt; }
   const avs=$("#evavsave"); if (avs && active) avs.onclick=async()=>{ if (!me){ alert("Set your name first: Settings → Learning → Team."); return; } await window.se.eventReply(active.id, me, "", {stints:$("#evavst").value, max:+$("#evavmax").value||0}); renderEvents(); };
   const sv=$("#evsave"); if (sv && active) sv.onclick=async()=>{ const D=await evDataPlus(active, me), RR=replies[active.id]||[]; await evSavePlan(active, evPlan(active, D, Object.assign({hours:active.hours, inDrivers:RR.filter(r=>r.reply==="in").map(r=>r.name)}, EV_OPT))); const m=$("#evmsg"); if (m) m.textContent="Saved: plan.csv and fuel-map.csv in the event folder (open them with Google Sheets)."; };
@@ -3645,7 +3706,7 @@ function render(){
     loss: () => gpHTML(run, A),
     gp: () => safe(()=>techHTML(run, A),"Technique scores") + gpHTML(run, A) + safe(()=>inputsHTML(run, A, S),"inputs") + safe(()=>refLapHTML(run, A),"reflap") + (()=>{ try { return teamCompareHTML(run, A); } catch(e){ console.error(e); return ""; } })(),
     hanna: () => (()=>{ try { return enduranceTestHTML(run, A, S); } catch(e){ console.error(e); return ""; } })() + (()=>{ try { return teamEnduHTML(run, A); } catch(e){ console.error(e); return ""; } })()
-      + safe(()=>strategyHTML(run, A, S),"strategy") + safe(()=>liftPlanHTML(run, A),"liftplan") + safe(()=>raceTempsHTML(run, A, S),"racetemps") + safe(()=>modelRangeHTML(run, "Fuel model"),"range") + safe(()=>fuelModelHTML(run, A),"fuelmodel")
+      + safe(()=>pitStopsHTML(run),"pitstops") + safe(()=>strategyHTML(run, A, S),"strategy") + safe(()=>liftPlanHTML(run, A),"liftplan") + safe(()=>raceTempsHTML(run, A, S),"racetemps") + safe(()=>modelRangeHTML(run, "Fuel model"),"range") + safe(()=>fuelModelHTML(run, A),"fuelmodel")
       + hannaHTML(run, A) + wearModelHTML(run, A, S) + areaCards("fuel"),
     ffb: () => ffbHTML(run, A) + safe(()=>inputsHTML(run, A, S),"inputs"),
     guide: () => guideHTML(run),
@@ -3676,7 +3737,8 @@ function render(){
   if (view==="balance") drawMap($("#map"),run,A);
   if (view==="balance" || view==="home") wireBalanceFeel(run);
   { const ts=$("#teamshare"); if (ts) ts.onclick=async()=>{ ts.textContent="Sharing…"; const f=await teamShare(run, A, true); ts.textContent=f?"Shared ✓":"Couldn't share (join or start a team: Settings → Learning → Team)"; }; }
-  { const es=$("#endupit"); if (es) es.onchange=()=>{ RACE.pitLoss=+es.value||60; PREFS.set("race", RACE); rerender(); }; }
+  { const es=$("#endupit"); if (es) es.onchange=()=>{ RACE.pitLoss=+es.value||60; RACE.pitManual=true; PREFS.set("race", RACE); rerender(); }; }
+  for (const [id,v] of [["endupitown",true],["endupitauto",false],["pitown",true],["pitauto",false]]){ const el=$("#"+id); if (el) el.onclick=e=>{ e.preventDefault(); RACE.pitManual=v; PREFS.set("race", RACE); rerender(); }; }
   document.querySelectorAll(".mrange").forEach(s=>s.onchange=()=>{ const R=modelRange(); R[s.dataset.k]=s.value; try { PREFS.set("modelRange", R); } catch(e){}
     runs.forEach(r=>{ if (r.A) r.A.tw=null; }); rerender(); });   // the measured tyre window follows the range too
   wireProg(view==="programme" && PROG_RUN ? PROG_RUN : run);
@@ -5807,6 +5869,7 @@ function renderSettings(){
 
 // ---------- loading ----------
 function finishRun(r, name){
+  r.srcName=name;
   const di=r.info.DriverInfo||{}, me=(di.Drivers||[]).find(d=>d.CarIdx===di.DriverCarIdx)||{};
   r.carPath=me.CarPath||""; r.carName=me.CarScreenName||r.carPath||"Car";
   const sess=(r.info.SessionInfo?.Sessions||[]); r.sessionType=sess.length? sess[sess.length-1].SessionType : "";
@@ -7389,18 +7452,20 @@ async function learnScan(statusEl){
   let seen={}; for (const k of ["se.learnFiles6","se.learnFiles7","se.learnFiles8","se.learnFiles9","se.learnFiles10"]) try { Object.assign(seen, JSON.parse(localStorage.getItem(k)||"{}")); } catch(e){}   // read by an older version: only refresh stints that are still remembered (never bring back one you forgot)
   try {
     const d=await (await fetch("/api/files",{cache:"no-store"})).json();
-    const files=(d.files||[]).filter(f=>f.size>1500000 && !done[f.name+"|"+f.size]);
+    const PS0=pitStore(), files=(d.files||[]).filter(f=>f.size>1500000 && (!done[f.name+"|"+f.size] || !PS0[f.name]));
     let added=0, i=0;
     for (const f of files){ i++;
       // never compete with iRacing for the CPU while you're driving: wait until you're back in the garage
       while (LIVE.latest && LIVE.latest.IsOnTrack && !LIVE.latest.PlayerCarInPitStall && LIVE.gen){ say("Learning paused while you drive"); await new Promise(r=>setTimeout(r,5000)); }
       say(`Learning from recordings: ${i} of ${files.length} (${f.name})`);
       try { const buf=await (await fetch("/api/file?name="+encodeURIComponent(f.name))).arrayBuffer();
-        const run=finishRun(parseIBT(buf, f.name), f.name), A=analyze(run);
+        const run=finishRun(parseIBT(buf, f.name), f.name);
+        if (done[f.name+"|"+f.size]){ let st=[]; try { st=pitStopsOf(run); } catch(e){} pitStoreAdd(run, st); continue; }   // learned before: only its pit stops are new
+        const A=analyze(run); pitStoreAdd(run, A.pitStops);
         const id=!A.error&&A.best?`${run.carPath}|${learnTrackOf(run)}|${A.best.time.toFixed(3)}`:null;
         if (!A.error && A.rep && A.rep.length>=1 && !(seen[f.name+"|"+f.size] && !LEARN[id])){ const S=settingsFor(run); if (!A.tw) A.tw=tyreWindow(run,A,S);
           const before=Object.keys(LEARN).length; learnRecord(run, A); if (Object.keys(LEARN).length>before) added++; }
-      } catch(e){}
+      } catch(e){ const R=pitStore(); if (!R[f.name]){ R[f.name]={stops:[]}; try { localStorage.setItem(PITS_KEY, JSON.stringify(R)); } catch(_){} } }   // unreadable: don't retry it every start
       done[f.name+"|"+f.size]=1; try { localStorage.setItem(SCAN_KEY, JSON.stringify(done)); } catch(e){}
       await new Promise(r=>setTimeout(r,30));
     }
@@ -8128,7 +8193,7 @@ function hannaHTML(run, A){
   const M = LEARN ? learnModel(run.carPath) : null, hist=M ? (M.by[learnTrackOf(run)]||[]).filter(r=>r.fuel>0 && r.laps>=minLaps(r)) : [];
   const memFuel = hist.length ? median(hist.map(r=>r.fuel)) : NaN, memLap = hist.length ? median(hist.map(r=>r.med)) : NaN;
   const B = Number.isFinite(burn) ? burn : memFuel, LT = Number.isFinite(lapT) ? lapT : memLap;
-  const laps = Number.isFinite(mins) && LT>0 ? raceLapsTimed(mins*60, LT, tank>0&&B>0 ? Math.floor(tank/B)-1 : 0, +RACE.pitLoss||60).laps : NaN;   // timed race: laps until the flag + the lap you're on, less the time in the pits
+  const laps = Number.isFinite(mins) && LT>0 ? raceLapsTimed(mins*60, LT, tank>0&&B>0 ? Math.floor(tank/B)-1 : 0, pitSecs(learnTrackOf(run), run.carPath, tank>0&&B>0 ? (Math.floor(tank/B)-1)*B : 0, false, run).s).laps : NaN;   // timed race: laps until the flag + the lap you're on, less the time in the pits
   const need = RACE_FUEL(laps, B);                                                     // the same rule as the fuel suggestion: +3%, formation lap, one lap reserve
   const stops = !(tank>0) || !Number.isFinite(need) ? NaN : need<=tank ? 0 : Math.ceil((need-tank)/tank);
   const plan=[]; if (Number.isFinite(stops)){ let left=need; for (let s=0;s<=stops;s++){ const fuel=Math.min(tank, s===stops?left:tank); const l=Math.floor(fuel/B); plan.push({s:s+1, fuel, laps:Math.min(l, Math.max(0,laps-plan.reduce((a,p)=>a+p.laps,0)))}); left-=fuel; } }
@@ -9769,7 +9834,7 @@ const liftCost = (run, A, s) => { if (!(s>0)) return 0; const c=A._lcost||(A._lc
   try { const P=liftPlan(run,A,s); return c[k]=P ? (P.maxed ? Infinity : P.lost) : Infinity; } catch(e){ return c[k]=Infinity; } };
 // --- 7) race strategy: stops, fuel saving and tyres, every plan simulated lap by lap; and each driver's pace ---
 function strategy(run, A, S, who){
-  const mins=+RACE.minutes||60, R=mins*60, pit=+RACE.pitLoss||60, tyreT=Number.isFinite(+RACE.tyreLoss)?+RACE.tyreLoss:0;
+  const mins=+RACE.minutes||60, R=mins*60, PS0=pitSecs(learnTrackOf(run), run.carPath, 0, false, run), stopT=(L,ty)=>pitSecs(learnTrackOf(run), run.carPath, L, ty, run).s, tyreT=PS0.tyT;
   const di=run.info.DriverInfo||{}, mx=parseFloat(di.DriverCarFuelMaxLtr), pc=parseFloat(di.DriverCarMaxFuelPct), tank=mx>0?mx*(pc>0&&pc<=1?pc:1):NaN;
   const lap=who&&who.med?who.med:median(A.rep.map(l=>l.time)), fuel=who&&who.fuel?who.fuel:A.fuelPerLap;
   if (!(tank>0) || !(fuel>0) || !(lap>0)) return null;
@@ -9777,18 +9842,37 @@ function strategy(run, A, S, who){
   const wearMax=A.wear&&A.wear.t?Math.max(...Object.values(A.wear.t).map(t=>t.perLap||0)):0, life=wearMax>0?Math.floor(30/wearMax):Infinity;
   const plans=[];
   for (let stops=0; stops<=Math.max(2, Math.ceil(R/lap*fuel/tank)+2); stops++){
-    const estLaps=(R-stops*pit)/lap, stint=Math.ceil((estLaps+1)/(stops+1)), need=stint*fuel+0.3*fuel, save=need>tank ? (need-tank)/stint : 0;
+    const pit=stopT(Math.min(tank, Math.ceil(R/lap/(stops+1))*fuel), false), estLaps=(R-stops*pit)/lap, stint=Math.ceil((estLaps+1)/(stops+1)), need=stint*fuel+0.3*fuel, save=need>tank ? (need-tank)/stint : 0;
     const cost=save>0 ? liftCost(run,A,save) : 0; if (!Number.isFinite(cost)) continue;
     for (const every of [1,2]){ if (every===2 && (stops<1 || stint*2>life)) continue;
       // lap by lap: base pace + fuel weight + tyre age + the fuel-save cost, pit stops at the end of each stint
       let t=0, n=0, s=0, age=0, fuelIn=Math.min(tank, need);
       while (t<R && n<2000){ const lt=lap + k*(fuelIn-tank/2) + tyre*age + cost; t+=lt; n++; age++; fuelIn-=fuel-save;
-        if (n%stint===0 && s<stops && t<R){ s++; const change=(s%every)===0; t+=pit+(change?tyreT:0); if (change) age=0; fuelIn=Math.min(tank, (R-t)/lap*fuel+fuel); } }
+        if (n%stint===0 && s<stops && t<R){ s++; const change=(s%every)===0, nf=Math.min(tank, (R-t)/lap*fuel+fuel); t+=stopT(nf-fuelIn, change); if (change) age=0; fuelIn=nf; } }
       const over=t-R, done=n-(over>0?over/lap:0);
       plans.push({stops, stint, save, cost, every, laps:Math.floor(n), frac:done, finish:t}); } }
   if (!plans.length) return null;
   plans.sort((a,b)=>b.laps-a.laps || a.finish-b.finish);
-  return {plans, tank, fuel, lap, k, tyre, kMeasured:!!FK, life, pit, tyreT, mins}; }
+  return {plans, tank, fuel, lap, k, tyre, kMeasured:!!FK, life, pit:Math.round(stopT(tank,false)), PS:PS0, tyreT:Math.round(tyreT*10)/10, mins}; }
+function pitStopsHTML(run){
+  const trk=learnTrackOf(run), di=run.info.DriverInfo||{}, tank=(parseFloat(di.DriverCarFuelMaxLtr)||0)*(parseFloat(di.DriverCarMaxFuelPct)||1);
+  const M=pitModel(trk, run.carPath, run), mine=new Set((run.A&&run.A.pitStops||[]).map(p=>p.at)), rows=M.here.slice(-12);
+  const f=(v,d)=>v==null||!Number.isFinite(v)?"–":fmt(v,d);
+  const P=pitSecs(trk, run.carPath, tank>0?tank:0, false, run), cname=c=>((PROFILES[c]||{}).name||c);
+  if (!rows.length) return `<section><h2>Pit stops <small>time lost from pit entry to exit</small></h2><p class="muted" style="font-size:13px">No pit stop measured at this track yet. Drive in, stop in your box and drive out again in one session, then let the app read that recording: it times the stop against a normal lap. Until then the race plans use ${+RACE.pitLoss||60} s a stop (set next to the race length).</p></section>`;
+  return `<section><h2>Pit stops <small>${M.nDrive} stop${M.nDrive===1?"":"s"} measured at this track${M.nThru?`, ${M.nThru} drive-through${M.nThru>1?"s":""}`:""}</small></h2>
+   <div class="stats">
+    ${Number.isFinite(M.drive)?`<div class="stat"><div class="k">Pit lane loss</div><div class="v">${f(M.drive,1)} s</div><div class="s">slowing, the lane, stopping and getting back up to speed, without the standing time</div></div>`:""}
+    ${Number.isFinite(M.thru)?`<div class="stat"><div class="k">Drive-through</div><div class="v">${f(M.thru,1)} s</div><div class="s">no stop: a drive-through penalty costs this</div></div>`:""}
+    <div class="stat"><div class="k">Refuelling, ${esc(cname(run.carPath))}</div><div class="v">${M.rate>0?f(M.rate,2)+" L/s":"–"}</div><div class="s">${M.rate>0?`${f(M.t0+tank/M.rate,0)} s for a full ${f(tank,0)} L tank${M.t0>=0.5?` (${f(M.t0,1)} s before the fuel starts)`:""}, from ${M.nRate} refuel${M.nRate>1?"s":""}`:"no refuel in this car measured yet"}</div></div>
+    ${Number.isFinite(M.tyreX)?`<div class="stat"><div class="k">Tyres, ${esc(cname(run.carPath))}</div><div class="v">+${f(M.tyreX,1)} s</div><div class="s">${M.tyreX<3?"changed while it refuels: almost free":"after the refuelling"}</div></div>`:""}
+    <div class="stat"><div class="k">A full stop</div><div class="v">${Math.round(P.s)} s</div><div class="s">${P.measured?"lane loss + a full tank: what the race plans use":RACE.pitManual?"your own figure (race plans use it)":!Number.isFinite(M.drive)?"no stop in the box measured at this track yet, so the race plans use this":"needs a refuel measured in this car"}</div></div>
+   </div>
+   <div class="tablewrap"><table><tr><th>Stint</th><th>Car</th><th>Entry → box</th><th>Standing</th><th>Box → full speed</th><th>Fuel added</th><th>Fill rate</th><th>Tyres</th><th>Lost in total</th><th>Lane loss</th></tr>
+    ${rows.map(p=>`<tr${p.file===run.srcName&&mine.has(p.at)?' style="background:rgba(80,140,255,.10)"':""}><td>${esc(p.short||"")}</td><td>${esc(cname(p.car))}</td><td>${p.stop?f(p.entry,1)+" s":"–"}</td><td>${p.stop?f(p.stand,1)+" s":"drive-through"}</td><td>${p.stop?f(p.exit,1)+" s":"–"}</td>
+      <td>${p.fuel>=0.5?f(p.fuel,1)+" L":"–"}</td><td>${p.fuel>=5&&p.fuelT>2?f(p.fuel/p.fuelT,2)+" L/s":"–"}</td><td>${p.tyres?"4 new":p.stop?"no":"–"}${p.repair?" + repair":""}</td><td>${f(p.loss,1)} s</td><td><b>${f(p.drive,1)} s</b></td></tr>`).join("")}
+   </table></div>
+   <p class="muted" style="font-size:12px">Each stop is timed from where you start slowing for the pit entry to where you're back at full speed after the exit, against the same stretch on a typical clean lap of that recording. The lane loss leaves out the standing time, so it's the same whatever the service, and depends on the track, not the car. A stop in the race then costs the lane loss + litres ÷ the fill rate${Number.isFinite(M.tyreX)&&M.tyreX>=3?" + the tyre time when you change them":""}. Standing longer than the fuel needs (waiting, a repair) isn't counted in the fill rate. ${RACE.pitManual?'You\'ve set your own pit time: <a href="#" id="pitauto">use the measured stops</a>.':P.measured?'<a href="#" id="pitown">Use my own pit time instead</a>.':""}</p></section>`; }
 function strategyHTML(run, A, S){
   const X=strategy(run,A,S); if (!X) return "";
   const best=X.plans[0], seen=new Set(), list=X.plans.filter(p=>{ const k=p.stops+"|"+p.every; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0,6);
@@ -9796,7 +9880,7 @@ function strategyHTML(run, A, S){
     .reduce((a,r)=>{ const o=a.find(x=>x.driver===r.driver); if (!o) a.push({driver:r.driver, med:r.med, fuel:r.fuel, sd:r.sd}); else if (r.med<o.med) Object.assign(o,{med:r.med, fuel:r.fuel, sd:r.sd}); return a; }, [])];
   const D=drv.map(d=>{ const s=strategy(run,A,S,d); return {...d, laps:s?s.plans[0].laps:NaN, plan:s?s.plans[0]:null}; });
   return `<section><h2>Race strategy <small>${X.mins} minutes · every plan simulated lap by lap</small></h2>
-   <p class="muted" style="margin:0 0 6px;font-size:12px">Pit lane loss ${X.pit} s (set above, with the race length) · extra for a tyre change <input id="tyreloss" type="number" min="0" max="60" value="${X.tyreT}" style="width:55px;padding:2px 4px"> s · tank ${X.tank.toFixed(0)} L · ${X.fuel.toFixed(2)} L a lap · ${fmtTime(X.lap)} typical.</p>
+   <p class="muted" style="margin:0 0 6px;font-size:12px">Pit stop ${X.PS.measured?`${fmt(X.PS.M.drive,1)} s in the lane + refuelling at ${fmt(X.PS.M.rate,2)} L/s, measured (${X.pit} s for a full tank)`:`${X.pit} s (set above, with the race length)`} · extra for a tyre change <input id="tyreloss" type="number" min="0" max="60" value="${X.tyreT}" style="width:55px;padding:2px 4px"> s · tank ${X.tank.toFixed(0)} L · ${X.fuel.toFixed(2)} L a lap · ${fmtTime(X.lap)} typical.</p>
    <div class="tablewrap"><table><tr><th>Plan</th><th>Stint</th><th>Fuel save</th><th>Tyres</th><th>Laps</th><th>vs best</th></tr>
     ${list.map(p=>`<tr style="${p===best?"font-weight:700;background:rgba(80,140,255,.10)":""}"><td>${p.stops} stop${p.stops===1?"":"s"}${p===best?' <span class="tag">best</span>':""}</td><td>${p.stint} laps</td>
       <td>${p.save>0?`${p.save.toFixed(2)} L/lap <span class="muted">(+${p.cost.toFixed(2)} s/lap)</span>`:"none"}</td><td>${p.stops===0?"no change":p.every===1?"new every stop":"every 2nd stop (double stint)"}</td><td>${p.laps} <span class="muted">(${p.frac.toFixed(1)})</span></td><td>${p===best?"–":Math.abs(p.frac-best.frac)<0.05?"same":`${(p.frac-best.frac).toFixed(1)} laps`}</td></tr>`).join("")}</table></div>
@@ -9835,7 +9919,7 @@ function raceTempsHTML(run, A, S){
 // Pace = typical clean lap; it drops by "deg" seconds a lap over a stint (tyres going off, partly offset by burning fuel);
 // stint length = tank ÷ fuel per lap; each stop costs the pit-lane time loss (editable). Laps in the race decide it, then the gap.
 function enduranceTestHTML(run, A, S){
-  const trk=learnTrackOf(run), mins=+RACE.minutes||60, R=mins*60, pit=+RACE.pitLoss||60;
+  const trk=learnTrackOf(run), mins=+RACE.minutes||60, R=mins*60, PS=pitSecs(trk, run.carPath, 0, false, run);
   const by={}; for (const r of Object.values(LEARN||{})) if (r.track===trk && r.laps>=minLaps(r) && Number.isFinite(r.med) && r.date>=LEARN_CUTOFF) (by[r.car]=by[r.car]||[]).push(r);
   for (const r of TEAMSTINTS) if (r.track===trk && r.laps>=minLaps(r) && Number.isFinite(r.med)) (by[r.car+"|"+r.driver]=by[r.car+"|"+r.driver]||[]).push(r);   // teammates' long runs (team folder), one line per car + driver
   const rows=Object.entries(by).map(([key,L])=>{ const [car,drv]=key.split("|");
@@ -9843,7 +9927,7 @@ function enduranceTestHTML(run, A, S){
     const best=L.reduce((a,b)=>b.med<a.med?b:a), med=best.med, deg=md("deg"), fuel=md("fuel"), tank=(t=>t.length?Math.max(...t):NaN)(L.map(r=>r.tankL).filter(Number.isFinite)), wearF=md("wearF"), wearR=md("wearR");
     const stintLaps = Number.isFinite(tank)&&fuel>0 ? Math.floor(tank/fuel) : NaN;
     const avgLap = med + (Number.isFinite(deg)? Math.max(0,deg) : 0) * ((Number.isFinite(stintLaps)?stintLaps:20) - best.laps)/2;
-    let laps=NaN, stops=NaN; if (Number.isFinite(stintLaps) && stintLaps>0){ const per=stintLaps*avgLap+pit; stops=Math.max(0, Math.ceil(R/(stintLaps*avgLap+pit)-1e-9)-1); laps=(R-stops*pit)/avgLap; }
+    let laps=NaN, stops=NaN; const pit=pitSecs(trk, car, Number.isFinite(stintLaps)?stintLaps*fuel:0, false, run).s; if (Number.isFinite(stintLaps) && stintLaps>0){ const per=stintLaps*avgLap+pit; stops=Math.max(0, Math.ceil(R/(stintLaps*avgLap+pit)-1e-9)-1); laps=(R-stops*pit)/avgLap; }
     const wearMax=Math.max(wearF||0, wearR||0), tyreLife = wearMax>0 ? Math.floor(30/wearMax) : NaN;   // laps until 70% tread left
     const dbl = Number.isFinite(tyreLife)&&Number.isFinite(stintLaps) ? tyreLife>=2*stintLaps : null;
     return {car, drv, name:((PROFILES[car]||{}).name||L[0].carName||car)+(drv?` · ${drv}`:""), n:L.length, nl:L.reduce((a,r)=>a+r.laps,0), med, deg, fuel, tank, stintLaps, avgLap, laps, stops, wearF, wearR, dbl, sd:md("sd")}; })
@@ -9851,13 +9935,13 @@ function enduranceTestHTML(run, A, S){
   if (!rows.length) return "";
   const lead=rows[0], f=(v,d)=>Number.isFinite(v)?fmt(v,d):"–";
   return `<section><h2>Endurance test <small>every car ${TEAMSTINTS.length?"you and your teammates have":"you've"} tested at this track (stints of ${minLaps(run)}+ clean laps), over a ${mins}-minute race</small></h2>
-   <p class="muted" style="margin:0 0 6px;font-size:12px">Race length is set next to Endurance at the top. Pit stop time loss <input id="endupit" type="number" min="20" max="200" value="${pit}" style="width:60px;padding:2px 4px"> s (pit lane drive-through + refuelling).</p>
+   <p class="muted" style="margin:0 0 6px;font-size:12px">Race length is set next to Endurance at the top. ${PS.measured ? `Pit stops: ${fmt(PS.M.drive,1)} s lost in the pit lane here (measured over ${PS.M.nDrive} stop${PS.M.nDrive>1?"s":""}) + each car's refuelling time for its stint. <a href="#" id="endupitown">Use my own figure</a>` : `Pit stop time loss <input id="endupit" type="number" min="20" max="200" value="${+RACE.pitLoss||60}" style="width:60px;padding:2px 4px"> s (pit lane + refuelling)${RACE.pitManual&&Number.isFinite(PS.M.drive)?' · <a href="#" id="endupitauto">use the measured stops</a>':PS.M.nDrive?"":", until a pit stop here is measured"}.`}</p>
    <div class="tablewrap"><table><tr><th>Car</th><th>Tested</th><th>Typical lap</th><th>Lap time drop</th><th>Consistency</th><th>Fuel / lap</th><th>Laps per tank</th><th>Tyre wear / lap F · R</th><th>Double stint</th><th>Stops</th><th>Projected race</th></tr>
     ${rows.map(r=>`<tr style="${r===lead?"font-weight:700":""}${r.car===run.carPath&&!r.drv?";background:rgba(80,140,255,.10)":""}"><td>${esc(r.name)}${r===lead&&rows.length>1?' <span class="tag">best</span>':""}</td><td>${r.n} stint${r.n>1?"s":""}, ${r.nl} laps</td><td>${fmtTime(r.med)}</td>
       <td>${Number.isFinite(r.deg)?`${r.deg>=0?"+":""}${r.deg.toFixed(3)} s/lap`:'<span class="muted">needs 5 laps in a row</span>'}</td><td>±${f(r.sd,2)} s</td><td>${f(r.fuel,2)} L</td><td>${f(r.stintLaps,0)}${Number.isFinite(r.tank)?` <span class="muted">(${f(r.tank,0)} L)</span>`:""}</td>
       <td>${f(r.wearF,2)} · ${f(r.wearR,2)} %</td><td>${r.dbl===null?"–":r.dbl?'<span class="ok">yes</span>':'<span class="bad">no</span>'}</td><td>${f(r.stops,0)}</td>
       <td>${Number.isFinite(r.laps)?`${r.laps.toFixed(1)} laps${r!==lead&&Number.isFinite(lead.laps)?` <span class="muted">(${(r.laps-lead.laps).toFixed(1)})</span>`:""}`:"–"}</td></tr>`).join("")}</table></div>
-   <p class="muted" style="font-size:12px">How to test a car for an endurance race: do at least one long run of 10+ laps on a full tank at race pace (that gives the lap-time drop, the fuel and the tyre wear), at a track temperature close to the race. "Lap time drop" is how much slower each lap gets over a stint (+ = slower; tyres going off, partly offset by the car getting lighter). Projected race = laps you'd complete in ${mins} minutes at your stint pace, losing ${pit} s per stop. A car that's a tenth slower but goes two laps further on a tank, or loses less over a stint, often wins the race. Double stint = the tyres keep 70% tread over two tanks. The tank is the car's capacity × the session's fuel limit as iRacing reports it (a practice session can be limited, e.g. 50%); check it matches the race.</p></section>`;
+   <p class="muted" style="font-size:12px">How to test a car for an endurance race: do at least one long run of 10+ laps on a full tank at race pace (that gives the lap-time drop, the fuel and the tyre wear), at a track temperature close to the race. "Lap time drop" is how much slower each lap gets over a stint (+ = slower; tyres going off, partly offset by the car getting lighter). Projected race = laps you'd complete in ${mins} minutes at your stint pace, losing ${PS.measured?`${fmt(PS.M.drive,1)} s in the pit lane per stop plus each car's refuelling time`:`${Math.round(PS.s)} s per stop`}. A car that's a tenth slower but goes two laps further on a tank, or loses less over a stint, often wins the race. Double stint = the tyres keep 70% tread over two tanks. The tank is the car's capacity × the session's fuel limit as iRacing reports it (a practice session can be limited, e.g. 50%); check it matches the race.</p></section>`;
 }
 // ---------- compare stints: every stint remembered for this car and track, side by side, without loading anything ----------
 function compareRows(run){
