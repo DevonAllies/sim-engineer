@@ -311,6 +311,14 @@ const PROFILES = {
   _default: { wb: 2.65, track: 1.62, frontRH: null, rearRH: null, rhTol: 2.5, wingBal:{f:1, r:2}, springsKeepRH:false }
 };
 const profileOf = run => PROFILES[run.carPath] || PROFILES._default;
+// laps in a timed race: the clock runs out part way through a lap and you finish that lap (floor + 1, not ceil + 1);
+// every pit stop takes its pit-lane time off the clock, so a race with stops has fewer laps
+function raceLapsTimed(sec, lap, perTank, pit){ if (!(sec>0) || !(lap>0)) return {laps:NaN, stops:0};
+  let stops=0, laps=Math.floor(sec/lap)+1;
+  for (let i=0;i<5;i++){ const st=perTank>0 ? Math.max(0, Math.ceil(laps/perTank)-1) : 0; if (i && st===stops) break; stops=st; laps=Math.floor(Math.max(0, sec-stops*(pit||0))/lap)+1; }
+  return {laps, stops}; }
+// fuel for a timed race: laps × fuel a lap + 3%, plus the formation lap (about half a lap's fuel at pace-car speed) and one lap in reserve
+const RACE_FUEL = (laps, burn) => laps*burn*1.03 + 0.5*burn + burn;
 const SETTINGS_DEF = [
   ["wb","Wheelbase (m)"],["track","Rear track (m)"],["frontRH","Front dynamic RH target (mm)"],
   ["rearRH","Rear dynamic RH target (mm)"],["rhTol","RH tolerance (± mm)"],
@@ -1678,10 +1686,10 @@ function suggest(run, A){
   const di = run.info.DriverInfo||{}, tank = (parseFloat(di.DriverCarFuelMaxLtr)||0) * (parseFloat(di.DriverCarMaxFuelPct)||1);
   if (fuelE && Number.isFinite(A.fuelPerLap) && Number.isFinite(A.lapMed)){
     const Q = RACE.type==="qual", fly = Math.max(1, RACE.qualLaps||2), OL = A.outLapInfo;
-    const laps = Q ? fly : Math.ceil(RACE.minutes*60/A.lapMed) + 1;
+    const pitS = +RACE.pitLoss||60, RL = Q ? null : raceLapsTimed(RACE.minutes*60, A.lapMed, tank>0 ? Math.floor(tank/A.fuelPerLap)-1 : 0, pitS), laps = Q ? fly : RL.laps;
     // qualifying: the out lap (measured from the pit box to the line, or a full lap if it isn't in this run) + flying laps + 3% + 1 L
     const outFuel = OL ? OL.fuel : A.fuelPerLap;
-    let need = Q ? Math.ceil(outFuel + fly*A.fuelPerLap*1.03 + 1) : Math.ceil(laps*A.fuelPerLap*1.03 + A.fuelPerLap);   // race: +3% and one lap reserve
+    let need = Q ? Math.ceil(outFuel + fly*A.fuelPerLap*1.03 + 1) : Math.ceil(RACE_FUEL(laps, A.fuelPerLap));   // race: +3%, the formation lap and one lap reserve
     let stops = 0; if (tank && need>tank){ stops = Math.ceil(need/tank)-1; need = Math.floor(tank); }
     const cur = parseFloat(fuelE.raw);
     if (Math.abs(need-cur) >= 2){
@@ -1689,7 +1697,7 @@ function suggest(run, A){
       const outTxt = OL ? `Out lap measured in this run: ${fmt(OL.frac,2)} of a lap from the pit box to the line, ${fmt(OL.fuel,1)} L` : `No out lap in this run, so a full out lap (${fmt(A.fuelPerLap,1)} L) is assumed to be safe`;
       add(2,"Fuel",`Fuel for ${Q ? `qualifying (out lap + ${fly} flying lap${fly>1?"s":""})` : `a ${RACE.minutes}-minute ${M.label}`}: ${need} L${stops?` (${stops} stop${stops>1?"s":""} needed)`:""}`,
         [O(`Fuel level → ${need} L`, CS(fuelE, `${need.toFixed(1)} L`))],
-        `${Q ? `${outTxt}; ${fly} flying lap${fly>1?"s":""} × ${fmt(A.fuelPerLap,2)} L + 3% + 1 L reserve. Every litre you don't carry makes the car lighter and quicker` : `${laps} laps × ${fmt(A.fuelPerLap,2)} L per lap + 3% + 1 lap reserve`}${tank?`, tank ${fmt(tank,0)} L`:""}. That is ${kg>0?"+":""}${fmt(kg,1)} kg, so the car will sit ${kg>0?"lower":"higher"}: after changing fuel the garage ride heights move, so set them back to the values on this sheet (and check it still passes tech).${RACE.type==="sprint"?" iRacing's sprint setups use about 50% fuel.":""}`,
+        `${Q ? `${outTxt}; ${fly} flying lap${fly>1?"s":""} × ${fmt(A.fuelPerLap,2)} L + 3% + 1 L reserve. Every litre you don't carry makes the car lighter and quicker` : `${laps} laps (${RACE.minutes} min at ${fmtTime(A.lapMed)}, finishing the lap you're on when the clock runs out${RL&&RL.stops?`, less ${RL.stops} pit stop${RL.stops>1?"s":""} of ${pitS} s`:""}) × ${fmt(A.fuelPerLap,2)} L per lap + 3% + the formation lap (about half a lap) + 1 lap reserve`}${tank?`, tank ${fmt(tank,0)} L`:""}. That is ${kg>0?"+":""}${fmt(kg,1)} kg, so the car will sit ${kg>0?"lower":"higher"}: after changing fuel the garage ride heights move, so set them back to the values on this sheet (and check it still passes tech).${RACE.type==="sprint"?" iRacing's sprint setups use about 50% fuel.":""}`,
         `Fuel use measured over the laps used; median lap ${fmtTime(A.lapMed)}.`, "high");
     }
   }
@@ -2995,7 +3003,7 @@ function evPlan(e, D, opts){
   const margin=+opts.margin||1, hrs=+opts.hours||+e.hours||0, pit=+opts.pit||60, order=(opts.order&&opts.order.length?opts.order:opts.inDrivers&&opts.inDrivers.length?opts.inDrivers:drivers.map(d=>d.driver)).filter(Boolean), AV=opts.avail||{};
   const lapsRace=+opts.laps||+e.laps||0;
   if (!(tank>0) || !(fuel>0) || !(lap>0) || !(hrs>0 || lapsRace>0)) return {drivers, tank, fuel, lap, stints:[], why:!(hrs>0||lapsRace>0)?"Set the race length.":!(tank>0)?"Set the tank size.":"No stints in this car at this track yet, from you or your teammates: drive a few laps and the plan fills in."};
-  const perTank=Math.floor(tank/fuel - margin), raceLaps=lapsRace>0 ? lapsRace : Math.ceil(hrs*3600/lap)+1, nSt=Math.ceil(raceLaps/Math.max(1,perTank)), stints=[]; let left=raceLaps, at=1;
+  const perTank=Math.floor(tank/fuel - margin), raceLaps=lapsRace>0 ? lapsRace : raceLapsTimed(hrs*3600, lap, perTank, pit).laps, nSt=Math.ceil(raceLaps/Math.max(1,perTank)), stints=[]; let left=raceLaps, at=1;
   const cnt={}, can=(n,k)=>{ const a=AV[n]; return !a || ((!a.set || a.set.has(k)) && (!a.max || (cnt[n]||0)<a.max)); }; let last=-1;
   for (let i=0;i<nSt;i++){ const L=Math.min(perTank, left), need=Math.min(tank, Math.ceil((L+margin)*fuel*10)/10);
     // whoever can drive this stint, fewest stints so far first, then the next in the order
@@ -8120,8 +8128,8 @@ function hannaHTML(run, A){
   const M = LEARN ? learnModel(run.carPath) : null, hist=M ? (M.by[learnTrackOf(run)]||[]).filter(r=>r.fuel>0 && r.laps>=minLaps(r)) : [];
   const memFuel = hist.length ? median(hist.map(r=>r.fuel)) : NaN, memLap = hist.length ? median(hist.map(r=>r.med)) : NaN;
   const B = Number.isFinite(burn) ? burn : memFuel, LT = Number.isFinite(lapT) ? lapT : memLap;
-  const laps = Number.isFinite(mins) && LT>0 ? Math.floor(mins*60/LT)+1 : NaN;         // timed race: laps until the flag + the lap you're on
-  const need = laps*B + 0.5*B;                                                         // half a lap of reserve
+  const laps = Number.isFinite(mins) && LT>0 ? raceLapsTimed(mins*60, LT, tank>0&&B>0 ? Math.floor(tank/B)-1 : 0, +RACE.pitLoss||60).laps : NaN;   // timed race: laps until the flag + the lap you're on, less the time in the pits
+  const need = RACE_FUEL(laps, B);                                                     // the same rule as the fuel suggestion: +3%, formation lap, one lap reserve
   const stops = !(tank>0) || !Number.isFinite(need) ? NaN : need<=tank ? 0 : Math.ceil((need-tank)/tank);
   const plan=[]; if (Number.isFinite(stops)){ let left=need; for (let s=0;s<=stops;s++){ const fuel=Math.min(tank, s===stops?left:tank); const l=Math.floor(fuel/B); plan.push({s:s+1, fuel, laps:Math.min(l, Math.max(0,laps-plan.reduce((a,p)=>a+p.laps,0)))}); left-=fuel; } }
   const plusOne = Number.isFinite(laps) ? tank/(Math.floor(tank/B)+1) : NaN, saveStop = stops>0 ? (tank*stops)/laps : NaN;
