@@ -9845,29 +9845,75 @@ function coastDecel(run, A){ const ch=run.ch, X=[], y=[]; for (const j of A.idx)
 // flat out: how hard the car is still accelerating at each speed (what a lift gives up, on top of the coasting drag)
 function wotAccel(run, A){ const ch=run.ch, X=[], y=[]; if (!ch.LongAccel) return v=>0; for (const j of A.idx){ const v=ch.Speed[j]; if (ch.Throttle[j]>0.97 && ch.Brake[j]<0.02 && v>25 && Math.abs(ch.LatAccel[j])<3){ X.push([v*v]); y.push(ch.LongAccel[j]); } }
   if (X.length<run.tick*2) return v=>0; const c=fitLS(X,y); return c ? v=>Math.max(0,c[0]+c[1]*v*v) : v=>0; }
+// every braking zone, judged for lifting: speed, what a second of coasting saves and costs, what stops you lifting there,
+// and what your own laps show when you did coast there (laps with a lift against laps without, over the same stretch)
+function liftZones(run, A){
+  if (A._lz!==undefined) return A._lz;
+  const ch=run.ch, dt=1/run.tick, lc=A._lc!==undefined?A._lc:(A._lc=liftCoastOf(run,A)), burn=lc&&lc.fuelPerS>0?lc.fuelPerS:0.035;
+  const dec=A._dec||(A._dec=coastDecel(run,A)), acc=A._acc||(A._acc=wotAccel(run,A)), secs=cornerSections(run,A);
+  const TL=(parseFloat((run.info.WeekendInfo||{}).TrackLength)||0)*1000, rep=(A.rep||[]).slice(); if (!secs.length || !rep.length || !(TL>0)) return A._lz=null;
+  const med=median(rep.map(l=>l.time)), Lt=rep.reduce((x,l)=>Math.abs(l.time-med)<Math.abs(x.time-med)?l:x);   // a typical lap, not the best one
+  const at=(l,p)=>{ for (let j=l.s;j<l.e;j++) if (ch.LapDistPct[j]>=p) return j; return -1; };
+  const fwd=(p0,p1)=>{ let d=p1-p0; if (d<0) d+=1; return d*TL; };
+  const vs=secs.map(s=>{ const j=at(Lt,s.b[0]); return j<0?0:ch.Speed[j]; }), top=[...vs].sort((x,y)=>y-x);
+  const Z=secs.map((s,i)=>{
+    const jb=at(Lt,s.b[0]); if (jb<0) return null; const v=ch.Speed[jb], prev=secs[(i-1+secs.length)%secs.length];
+    const straight=secs.length>1 ? fwd(prev.b[3], s.b[0]) : TL/2;
+    const zl=(lc&&lc.zones||[]).find(z=>Math.abs(z.p-s.b[0])<0.015);
+    const ent=(A.events||[]).filter(e=>e.phase==="entry" && e.pct>=s.b[0]-0.01 && e.pct<=s.b[2]).length/rep.length;
+    // your own laps: coasting before this brake point against the time and fuel from 500 m before it to 150 m after the corner
+    const pa=((s.b[0]-500/TL)%1+1)%1, pb=(s.b[3]+150/TL)%1, M=[];
+    if (pa<s.b[0] && pb>s.b[3]) for (const l of rep){ const j0=at(l,pa), j1=at(l,pb); let jbr=-1;
+      for (let j=l.s;j<l.e;j++){ const p=ch.LapDistPct[j]; if (p>=s.b[0]-0.012 && p<=s.b[0]+0.02 && ch.Brake[j]>0.08){ jbr=j; break; } }
+      if (j0<0 || j1<0 || jbr<0 || j1<=j0) continue; let jl=jbr; while (jl>l.s && ch.Throttle[jl-1]<0.1 && ch.Brake[jl-1]<0.05) jl--;
+      M.push({c:(jbr-jl)*dt, t:(j1-j0)*dt, f:ch.FuelLevel?ch.FuelLevel[j0]-ch.FuelLevel[j1]:NaN}); }
+    const Y=M.filter(m=>m.c>=0.4), N0=M.filter(m=>m.c<0.15); let meas=null;
+    if (Y.length>=2 && N0.length>=2){ const dc=median(Y.map(m=>m.c))-median(N0.map(m=>m.c)), dT=median(Y.map(m=>m.t))-median(N0.map(m=>m.t)), dF=median(N0.map(m=>m.f))-median(Y.map(m=>m.f));
+      if (dc>0.2){ const sd=x=>{ const m=x.reduce((a,b)=>a+b,0)/x.length; return Math.sqrt(x.reduce((a,b)=>a+(b-m)**2,0)/Math.max(1,x.length-1)); };
+        const noise=Math.max(sd(Y.map(m=>m.t)), sd(N0.map(m=>m.t)))/Math.sqrt(Math.min(Y.length,N0.length));   // lap-to-lap scatter over the stretch
+        meas={n:Y.length, n0:N0.length, c:median(Y.map(m=>m.c)), tPerS:dT/dc, fPerS:Number.isFinite(dF)?dF/dc:NaN, sure:Y.length>=3 && N0.length>=3 && Math.abs(dT)>2*noise}; } }
+    return {n:i+1, at:s.b[0], v, a:dec(v)+acc(v), slow:dec(v), straight, now:zl?zl.coast:0, ent, meas, pass:v>=top[Math.min(1,top.length-1)]-0.5 && straight>600}; }).filter(Boolean);
+  // why not to lift here (or only with care)
+  const fastA=Z.filter(z=>z.v*3.6>=130).map(z=>z.a/z.v), best=fastA.length?Math.min(...fastA):NaN;
+  for (const z of Z){ const why=[];
+    if (z.v*3.6<130) why.push(`slow: ${Math.round(z.v*3.6)} km/h at the brake point, so a second of coasting costs ${Number.isFinite(best)&&best>0?(z.a/z.v/best).toFixed(1)+"×":"far more than"} the best spot for the same fuel`);
+    if (z.ent>=0.3) why.push(`already loose on the brakes here (${z.ent.toFixed(1)} entry slides a lap): lifting moves weight onto the front and makes the rear lighter still`);
+    if (z.straight<250) why.push(z.straight<50 ? "linked to the corner before it: there's no straight to coast on, a lift would come while you're still turning" : `only ${Math.round(z.straight)} m from the last corner: the lift would start while you're still turning`);
+    if (z.meas && z.meas.sure && z.meas.tPerS > 2.5*z.a*Math.max(0.5,z.meas.c)/(2*z.v) + 0.05) why.push(`your own lifts here cost ${z.meas.tPerS.toFixed(2)} s per second of coasting, far more than they should (the car arrives unsettled, or you brake later to make up for it)`);
+    z.no=why; z.care=z.pass&&!why.length ? "the main overtaking spot: lift here only with nobody within a second ahead or behind" : ""; }
+  return A._lz={Z, burn, measured:!!(lc&&lc.fuelPerS>0), Lt}; }
 function liftPlan(run, A, target){
-  const ch=run.ch, lc=A._lc!==undefined?A._lc:(A._lc=liftCoastOf(run,A)), burn=lc&&lc.fuelPerS>0?lc.fuelPerS:0.035, dec=A._dec||(A._dec=coastDecel(run,A)), secs=cornerSections(run,A), L=A.best;
-  const Z=secs.map((s,i)=>{ let jb=-1; for (let j=L.s;j<L.e;j++) if (ch.LapDistPct[j]>=s.b[0]){ jb=j; break; } if (jb<0) return null; const v=ch.Speed[jb], zl=(lc&&lc.zones||[]).find(z=>Math.abs(z.p-s.b[0])<0.015);
-    const acc=A._acc||(A._acc=wotAccel(run,A));
-    return {n:i+1, v, a:dec(v)+acc(v), slow:dec(v), t:0, now:zl?zl.coast:0}; }).filter(z=>z && z.v*3.6>130);   // a: the speed you give up per second of lifting (drag and engine braking, plus the acceleration you'd still have)   // lifting before slow corners off low speed saves little and costs a lot
-  if (!Z.length) return null;
+  const LZ=liftZones(run,A); if (!LZ) return null; const burn=LZ.burn;
+  const Z=LZ.Z.filter(z=>!z.no.length).map(z=>Object.assign({}, z, {t:z.now, t0:z.now,
+    k:z.meas&&z.meas.sure&&z.meas.tPerS>0 ? Math.min(3,Math.max(0.3, z.meas.tPerS/(z.a*Math.max(0.5,z.meas.c)/z.v))) : 1,   // what your own lifts cost here, against the model
+    pen:z.care?1.5:1, tMax:Math.min(3, Math.max(0, (z.straight-60)/Math.max(z.v,1)))}));   // never longer than the straight allows
+  if (!Z.length) return {Z:[], no:LZ.Z.filter(z=>z.no.length), all:LZ.Z, saved:0, lost:0, burn, maxed:true, measured:LZ.measured};
   // greedy: keep adding a tenth of coasting where it costs the least time (cost of one more tenth ≈ a·t/v)
-  let saved=0, lost=0, guard=0; const step=0.1;
-  while (saved<target-1e-9 && guard++<400){ const z=Z.filter(z=>z.t<3).reduce((a,b)=>(!a|| b.a*(b.t+step/2)/b.v < a.a*(a.t+step/2)/a.v) ? b : a, null); if (!z) break;
-    lost+=z.a*((z.t+step)**2-z.t**2)/(2*z.v); z.t+=step; saved+=burn*step; }
-  for (const z of Z){ z.dist=z.v*z.t-z.slow*z.t*z.t/2; z.dv=z.slow*z.t*3.6; z.fuel=burn*z.t; z.cost=z.a*z.t*z.t/(2*z.v); }
-  return {Z:Z.filter(z=>z.t>0).sort((a,b)=>a.n-b.n), saved, lost, burn, maxed:saved<target-1e-9, measured:!!(lc&&lc.fuelPerS>0)}; }
+  let saved=0, lost=0, guard=0; const step=0.1, mc=z=>z.k*z.pen*z.a*(z.t+step/2)/z.v;
+  while (saved<target-1e-9 && guard++<400){ const z=Z.filter(z=>z.t+step<=z.tMax+1e-9).reduce((a,b)=>(!a || mc(b)<mc(a)) ? b : a, null); if (!z) break;
+    lost+=z.k*z.a*((z.t+step)**2-z.t**2)/(2*z.v); z.t+=step; saved+=burn*step; }
+  for (const z of Z){ z.add=z.t-z.t0; z.dist=z.v*z.t-z.slow*z.t*z.t/2; z.dv=z.slow*z.t*3.6; z.fuel=burn*z.add; z.cost=z.k*z.a*(z.t*z.t-z.t0*z.t0)/(2*z.v); z.eff=z.fuel>0?z.cost/z.fuel:Infinity; }
+  return {Z:Z.filter(z=>z.add>0.05).sort((a,b)=>a.eff-b.eff), no:LZ.Z.filter(z=>z.no.length), all:LZ.Z, saved, lost, burn, maxed:saved<target-1e-9, measured:LZ.measured}; }
 function liftPlanHTML(run, A){
   if (!A || A.error || !A.fuelPerLap) return "";
   const target=Number.isFinite(+RACE.lcTarget)&&+RACE.lcTarget>0?+RACE.lcTarget:0.1, P=liftPlan(run,A,target); if (!P) return "";
-  return `<section><h2>Lift and coast planner <small>where to coast to save fuel for the least lap time</small></h2>
+  const mz=P.all.filter(z=>z.meas&&z.meas.sure);
+  const row=z=>`<tr><td><b>T${z.n}</b>${z.care?` <span class="tag" title="${esc(z.care)}">overtaking spot</span>`:""}</td><td><b>${Math.round(z.dist)} m</b> before</td><td>${z.t.toFixed(1)} s${z.t0>0.05?` <span class="muted">(you coast ${z.t0.toFixed(1)} s now)</span>`:""}</td>
+      <td>−${z.dv.toFixed(0)} km/h <span class="muted">(${(z.v*3.6).toFixed(0)} → ${(z.v*3.6-z.dv).toFixed(0)})</span></td><td>${z.fuel.toFixed(3)} L</td><td>${z.cost.toFixed(3)} s</td><td>${z.eff.toFixed(2)} s/L</td>
+      <td>${!z.meas?'<span class="muted">no lift here yet</span>':z.meas.sure?`${z.meas.tPerS.toFixed(2)} s${Number.isFinite(z.meas.fPerS)&&z.meas.fPerS>0?` and ${z.meas.fPerS.toFixed(3)} L`:""} per second of coasting <span class="muted">(${z.meas.n} laps with a lift, ${z.meas.n0} without)</span>`:`<span class="muted">lifted on ${z.meas.n} lap${z.meas.n>1?"s":""}: the time lost is smaller than your lap-to-lap scatter there${z.meas.n<3||z.meas.n0<3?", needs 3+ laps each way":""}</span>`}</td></tr>`;
+  const plan = P.Z.length ? `<div class="tablewrap" data-keep><table><tr><th>Corner</th><th>Lift before the brake point</th><th>Coast</th><th>Speed at the brake point</th><th>Fuel saved</th><th>Time lost</th><th>Per litre</th><th>Your laps</th></tr>
+    ${P.Z.map(row).join("")}
+    <tr style="font-weight:700"><td>Lap</td><td></td><td>${P.Z.reduce((a,z)=>a+z.add,0).toFixed(1)} s more</td><td></td><td>${P.saved.toFixed(3)} L</td><td>${P.lost.toFixed(2)} s</td><td>${P.saved>0?(P.lost/P.saved).toFixed(2)+" s/L":""}</td><td></td></tr></table></div>
+    <p style="margin:6px 0" data-keep>Saves <b>${P.saved.toFixed(2)} L a lap for about ${P.lost.toFixed(2)} s a lap</b>${A.fuelPerLap?` (fuel use ${A.fuelPerLap.toFixed(2)} → ${(A.fuelPerLap-P.saved).toFixed(2)} L a lap)`:""}.${P.maxed?` <span class="warn">That's as much as lift and coast can sensibly give where it's safe to lift; the rest has to come from short-shifting or a leaner engine map.</span>`:""}${P.Z.some(z=>z.care)?" Lifting into an overtaking spot hands the car behind a run at you: lift there only with nobody close, and take the fuel from the other corners while you're racing someone.":""}</p>`
+    : `<p class="muted">Nothing to save${P.no.length?" where it's safe to lift":""}.</p>`;
+  const no = P.no.length ? `<h3 style="margin:10px 0 4px">Where not to lift</h3><div class="tablewrap" data-keep><table><tr><th>Corner</th><th>Speed at the brake point</th><th>Why not</th></tr>
+    ${P.no.map(z=>`<tr><td><b>T${z.n}</b></td><td>${Math.round(z.v*3.6)} km/h</td><td>${z.no.map(esc).join("; ")}${z.now>0.3?` <span class="muted">(you coast ${z.now.toFixed(1)} s here now)</span>`:""}</td></tr>`).join("")}</table></div>` : "";
+  return `<section><h2>Lift and coast planner <small>where to coast to save fuel for the least lap time, and where not to</small></h2>
    <p style="margin:0 0 6px">Fuel to save: <input id="lctarget" type="number" min="0.02" max="0.8" step="0.02" value="${target}" style="width:70px;padding:2px 4px"> L per lap <span class="muted">(you use ${fmt(A.fuelPerLap,2)} L; the strategy below works out what the race needs)</span></p>
-   ${P.Z.length?`<div class="tablewrap"><table><tr><th>Corner</th><th>Lift before the brake point</th><th>Coast</th><th>Speed at the brake point</th><th>Fuel saved</th><th>Time lost</th></tr>
-    ${P.Z.map(z=>`<tr><td><b>T${z.n}</b></td><td><b>${Math.round(z.dist)} m</b> before</td><td>${z.t.toFixed(1)} s</td><td>−${z.dv.toFixed(0)} km/h <span class="muted">(${(z.v*3.6).toFixed(0)} → ${(z.v*3.6-z.dv).toFixed(0)})</span></td><td>${z.fuel.toFixed(3)} L</td><td>${z.cost.toFixed(3)} s</td></tr>`).join("")}
-    <tr style="font-weight:700"><td>Lap</td><td></td><td>${P.Z.reduce((a,z)=>a+z.t,0).toFixed(1)} s</td><td></td><td>${P.saved.toFixed(3)} L</td><td>${P.lost.toFixed(2)} s</td></tr></table></div>
-    <p style="margin:6px 0">Saves <b>${P.saved.toFixed(2)} L a lap for about ${P.lost.toFixed(2)} s a lap</b>${A.fuelPerLap?` (fuel use ${A.fuelPerLap.toFixed(2)} → ${(A.fuelPerLap-P.saved).toFixed(2)} L a lap)`:""}.${P.maxed?` <span class="warn">That's as much as lift and coast can sensibly give (3 s per corner); the rest has to come from short-shifting or a leaner engine map.</span>`:""}</p>`:`<p class="muted">Nothing to save.</p>`}
-   <p class="muted" style="font-size:12px">How: coasting saves ${P.burn.toFixed(3)} L a second (${P.measured?"measured on this stint":"estimate"}), and costs time because you arrive at the braking zone slower: the car slows at ${coastDecel(run,A)(70).toFixed(1)} m/s² at 250 km/h off the throttle (measured). Spreading the coasting over many fast braking zones costs far less than one long lift, so the planner adds it a tenth at a time where it hurts least, which is before the fastest braking zones. Time lost is the physics for a perfectly judged lift (the speed you give up, and the acceleration you'd still have had flat out); in a race the lift points are less exact, so expect it to cost somewhat more. The fuel and lap time against coasting graph (Graphs) shows what it really cost you.</p></section>`;
-}
+   <h3 style="margin:8px 0 4px">Best places to lift <small class="muted">cheapest first</small></h3>
+   ${plan}
+   ${no}
+   <p class="muted" style="font-size:12px">How: coasting saves ${P.burn.toFixed(3)} L a second (${P.measured?"measured on this stint":"estimate"}) and costs time because you arrive at the braking zone slower: the car slows at ${coastDecel(run,A)(70).toFixed(1)} m/s² at 250 km/h off the throttle, and gives up the acceleration it would still have had flat out. Speeds come from a typical lap of the stint, not your best. Each tenth of coasting goes where it costs the least time per litre, and never runs longer than the straight before the corner. ${mz.length?`Where you've lifted on some laps and not on others (${mz.length} corner${mz.length>1?"s":""}), the time those laps really lost over the same stretch (500 m before the brake point to 150 m after the corner) corrects the estimate, so a lift that cost you more ranks lower.`:"Lift on some laps and not on others at a few corners, and the planner checks its estimate there against what those laps really lost."} Spreading the coasting over many fast braking zones costs far less than one long lift. The fuel and lap time against coasting graph (Graphs) shows what it cost you overall.</p></section>`; }
 const liftCost = (run, A, s) => { if (!(s>0)) return 0; const c=A._lcost||(A._lcost={}), k=s.toFixed(3); if (c[k]!==undefined) return c[k];
   try { const P=liftPlan(run,A,s); return c[k]=P ? (P.maxed ? Infinity : P.lost) : Infinity; } catch(e){ return c[k]=Infinity; } };
 // --- 7) race strategy: stops, fuel saving and tyres, every plan simulated lap by lap; and each driver's pace ---
