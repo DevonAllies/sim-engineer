@@ -6255,7 +6255,10 @@ function drawTraces(run, A){
   if (TRC.z!=null && cs[TRC.z]){ const c=cs[TRC.z], tl=len; const p=c.b.map(v=>v*tl); x0=Math.max(0,p[0]-150); x1=Math.min(len,p[3]+150); }
   if (TRC.x0!=null && TRC.x1>TRC.x0){ x0=Math.max(0,TRC.x0); x1=Math.min(len,TRC.x1); if (x1-x0<20){ const m=(x0+x1)/2; x0=Math.max(0,m-10); x1=Math.min(len,m+10); } }
   TRC.len=len; TRC.cx0=x0; TRC.cx1=x1;
-  const chans=TRC_CH.filter(c=>c.k==="delta"?!!SB:!!ch[c.k]);
+  let chans=TRC_CH.filter(c=>c.k==="delta"?!!SB:!!ch[c.k]);
+  // fill the window: the stack grows with the window height (a maximised screen gets taller traces), never smaller than the base sizes
+  const top=cv.getBoundingClientRect().top+window.scrollY, base=chans.reduce((s,c)=>s+c.h+6,0)+20, avail=window.innerHeight-Math.min(top,320)-24, k=Math.min(3, Math.max(1, avail/base));
+  chans=chans.map(c=>Object.assign({},c,{h:Math.round(c.h*k)}));
   const dpr=window.devicePixelRatio||1, W=cv.clientWidth||900, padL=74, padR=10, gap=6, H=chans.reduce((s,c)=>s+c.h+gap,0)+20;
   cv.width=Math.round(W*dpr); cv.height=Math.round(H*dpr); cv.style.height=H+"px";
   const g=cv.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
@@ -6309,6 +6312,7 @@ function wireTraces(run, A){
   document.querySelectorAll("[data-trck]").forEach(b=>b.onclick=()=>{ const x0=TRC.cx0??0, x1=TRC.cx1??(TRC.len||1), m=(x0+x1)/2, sp=x1-x0, k=b.dataset.trck;
     if (k==="in") trcZoomTo(m-sp*0.35, m+sp*0.35, run, A); else if (k==="out") trcZoomTo(m-sp*0.75, m+sp*0.75, run, A); else { const d=(k==="left"?-1:1)*sp*0.3; trcZoomTo(x0+d, x1+d, run, A); } });
   try { drawTraces(run, A); } catch(e){ console.error("traces", e); }
+  if (!TRC.onResize){ TRC.onResize=true; let q=0; addEventListener("resize", ()=>{ clearTimeout(q); q=setTimeout(()=>{ const r=runs[current]; if (view==="traces" && r && r.A && $("#trc")) trcRedraw(r, r.A); }, 120); }); }
 }
 function drawTrace(run,A){
   const ch=run.ch,L=A.best, x=[],v=[],t=[],b=[];
