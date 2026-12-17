@@ -325,6 +325,47 @@ const PROFILES = {
       {test:(p,k)=>k==="diffpreload", min:0, max:130},           // garage maximum 130 Nm
       {test:(p,k)=>k==="startingpressure", min:159, max:400},
     ] },
+  // GTP / LMDh (iRacing user manuals): heave spring at the front, heave or third spring at the rear, an 89 L tank, a hybrid with
+  // deploy modes, TC gain and slip, a Short / Long gear stack and an Aero Calculator. The manuals give the average ride heights for
+  // most downforce (rhBest). Their ride heights are reference heights: zero or below in telemetry doesn't mean the floor touches,
+  // so there's no skid simulation for these cars. Wheelbase and track are approximate (LMDh rules), not from the manuals.
+  acuraarx06gtp: { name:"Acura ARX-06 GTP", manual:"Acura ARX-06 GTP user manual", proto:true, gtp:true,
+    wb:3.15, track:1.66, frontRH:null, rearRH:null, rhTol:2.5, wingBal:{f:1, r:2}, aeroCalc:true, noTrim:true,
+    rhBest:{F:25, R:45, src:"Acura ARX-06 GTP manual: most downforce with about 25 mm front and 45 mm rear on average"},
+    aeroWin:{df:{f:[22.5,27.5], r:[42.5,47.5]}, src:"Acura ARX-06 GTP manual (most downforce around 25 / 45 mm)"},
+    springsKeepRH:false, minSplitter:0,
+    rhHow:"Static heights: the pushrod length delta at each end. The rear pushrod is the manual's aero-balance tool: longer = more rake = more oversteer. At speed: the front and rear heave springs. The torsion bar turns set the corner weights.",
+    limits:[ {test:(p,k)=>k.startsWith("arbblade"), min:1, max:5} ] },
+  bmwlmdh: { name:"BMW M Hybrid V8", manual:"BMW M Hybrid V8 user manual", proto:true, gtp:true,
+    wb:3.15, track:1.66, frontRH:null, rearRH:null, rhTol:2.5, wingBal:{f:1, r:2}, aeroCalc:true, noTrim:true,
+    rhBest:{F:null, R:50, src:"BMW M Hybrid V8 manual: most downforce (and most efficient) with about 50 mm rear and the front as low as possible"},
+    springsKeepRH:false, minSplitter:0,
+    rhHow:"Static heights: the pushrod length delta (rear pushrod = rake = aero balance). At speed: the front heave spring (the manual: as soft as possible without bottoming or a big balance shift on the brakes) and the rear third spring.",
+    limits:[ {test:(p,k)=>k.startsWith("arbblade"), min:1, max:5} ] },
+  cadillacvseriesrgtp: { name:"Cadillac V-Series.R GTP", manual:"Cadillac V-Series.R GTP user manual", proto:true, gtp:true,
+    wb:3.15, track:1.66, frontRH:null, rearRH:null, rhTol:2.5, wingBal:{f:1, r:2}, aeroCalc:true, noTrim:true,
+    rhBest:{F:20, R:35, dragF:30, src:"Cadillac V-Series.R GTP manual: most downforce with about 20 mm front and 35 mm rear on average; least drag with the front nearer 30 mm"},
+    aeroWin:{df:{f:[17.5,22.5], r:[32.5,37.5]}, src:"Cadillac V-Series.R GTP manual (most downforce around 20 / 35 mm)"},
+    springsKeepRH:false, minSplitter:0,
+    rhHow:"Static heights: the pushrod length offset (rear pushrod = rake = aero balance). At speed: the front heave and rear third springs.",
+    limits:[ {test:(p,k)=>k.startsWith("arbblade"), min:1, max:5} ] },
+  porsche963gtp: { name:"Porsche 963 GTP", manual:"Porsche 963 GTP user manual", proto:true, gtp:true,
+    wb:3.15, track:1.66, frontRH:null, rearRH:null, rhTol:2.5, wingBal:{f:1, r:2}, aeroCalc:true, noTrim:true,
+    rhBest:{F:25, R:45, src:"Porsche 963 GTP manual: most downforce with about 25 mm front and 45 mm rear on average"},
+    aeroWin:{df:{f:[22.5,27.5], r:[42.5,47.5]}, src:"Porsche 963 GTP manual (most downforce around 25 / 45 mm)"},
+    springsKeepRH:false, minSplitter:0,
+    rhHow:"Static heights: the pushrod length offset (rear pushrod = rake = aero balance). At speed: the front heave and rear third springs. The front has a roll spring and roll damper instead of an anti-roll bar.",
+    limits:[] },
+  // Ligier JS P320 LMP3 (iRacing user manual): heave (front) and third (rear) springs, dive planes LDF / MDF / HDF, deck gurney,
+  // rear wing and flap, preload-only diff, one TC setting (0 = off), cross weight held to 49.5–50.5% by tech. The manual gives no
+  // ride-height numbers: it says the baseline heights are set for the aero and straying far from them loses downforce.
+  ligierjsp320: { name:"Ligier JS P320 LMP3", manual:"Ligier JS P320 user manual", proto:true,
+    wb:2.82, track:1.58, frontRH:null, rearRH:null, rhTol:2.5, wingBal:{f:1, r:2}, aeroCalc:true, noTrim:true,
+    springsKeepRH:false, minSplitter:0,
+    rhHow:"Static heights: the pushrod length adjustment (no change to spring preload) or the heave / third perch offsets. At speed: the heave (front) and third (rear) springs, which change pitch without changing the roll stiffness.",
+    enums:[ {test:(p,k)=>k==="arbsetting", values:["Soft","Medium","Hard"]}, {test:(p,k)=>k==="frontdiveplanes", values:["LDF","MDF","HDF"]},
+      {test:(p,k)=>k==="deckgurneysetting", values:["Off","On"]} ],
+    limits:[ {test:(p,k)=>k==="crossweight", min:49.5, max:50.5} ] },
   _default: { wb: 2.65, track: 1.62, frontRH: null, rearRH: null, rhTol: 2.5, wingBal:{f:1, r:2}, springsKeepRH:false }
 };
 const profileOf = run => PROFILES[run.carPath] || PROFILES._default;
@@ -1266,9 +1307,11 @@ function findArb(r, end){
   return c.find(e=>numParts(e.raw) || enumFor(r,e)) || c[0];
 }
 // dampers: names differ per car (LowSpeedCompressionDamping / LsCompDamping / CompressionDamping), per axle or per corner
-const DKIND = { lowspeedcompression:/^(lowspeedcompression|lscomp)/, highspeedcompression:/^(highspeedcompression|hscomp(?!slope))/,
-                lowspeedrebound:/^(lowspeedrebound|lsrbd|lsreb)/, highspeedrebound:/^(highspeedrebound|hsrbd|hsreb)/ };
-const DFALL = { lowspeedcompression:/^compression/, highspeedcompression:/^compression/, lowspeedrebound:/^rebound/, highspeedrebound:/^rebound/ };
+const DKIND = { lowspeedcompression:/^(lowspeedcompression|lscomp)/, highspeedcompression:/^(highspeedcompression|hscomp)(?!.*slope)/,
+                lowspeedrebound:/^(lowspeedrebound|lsrbd|lsreb)/, highspeedrebound:/^(highspeedrebound|hsrbd|hsreb)(?!.*slope)/,
+                // slope (iRacing's shock guide): the shape of the high-speed side, low = digressive (smooth tracks), high = linear (bumpy tracks)
+                hscslope:/^(hs|highspeed)?comp.*slope/, hsrslope:/^(hs|highspeed)?(rbd|reb).*slope/ };
+const DFALL = { lowspeedcompression:/^compression/, highspeedcompression:/^compression/, lowspeedrebound:/^rebound/, highspeedrebound:/^rebound/, hscslope:/^$^/, hsrslope:/^$^/ };
 function findDamp(r, end, kind){
   const inEnd = e => { const g=(e.path.split(".")[2]||"").toLowerCase(); return g.includes(end); };
   const d = r.setupFlat.filter(e=>/^carsetup\.dampers\./i.test(e.path) && inEnd(e));
@@ -1409,6 +1452,34 @@ function suggest(run, A){
           `The calculator doesn't change the car; it works out the downforce, drag and balance trim for the heights you type in. The manual says to use the ride heights from telemetry. With ${cF.raw.trim()} / ${cR.raw.trim()} in there, the garage numbers describe a car you aren't driving.`,
           `Mean ride height on straights above 200 km/h: front ${fmt(X.now.F,1)} mm, rear ${fmt(X.now.R,1)} mm.`, "high"); }
     } } catch(e){ console.error(e); } }
+  // GTP / LMP3 (Aero Calculator cars without the skid simulation): the calculator should hold the heights the car really runs, and
+  // the GTP manuals give the average heights for most downforce. Those are a high-downforce target: on a low-drag track (top speed
+  // over 315 km/h: Le Mans, Daytona, Monza) the car is meant to run lower for less drag, so no height change is suggested there.
+  if (P.aeroCalc && !P.aeroTrim && A.rh && A.rh.nFast>30){ try {
+    const cF=findSet(run,(p,k)=>k==="frontrhatspeed"), cR=findSet(run,(p,k)=>k==="rearrhatspeed");
+    if (cF && cR && (Math.abs(parseFloat(cF.raw)-A.rh.front)>1.5 || Math.abs(parseFloat(cR.raw)-A.rh.rear)>1.5)){
+      const tF=(Math.round(A.rh.front*2)/2).toFixed(1), tR=(Math.round(A.rh.rear*2)/2).toFixed(1);
+      add(2, "Aero trim", `Aero Calculator says ${cF.raw.trim()} / ${cR.raw.trim()} at speed, the car ran ${tF} / ${tR} mm`,
+        [O(`Aero Calculator: Front RH at Speed ${tF} mm, Rear RH at Speed ${tR} mm`, CS(cF, `${tF} mm`), CS(cR, `${tR} mm`))],
+        `The calculator doesn't change the car; it works out the downforce balance and L/D for the heights you type in. The ${P.manual||"manual"} says to read the ride heights from telemetry and enter them. With ${cF.raw.trim()} / ${cR.raw.trim()} in there, the garage's balance and L/D describe a car you aren't driving.`,
+        `Mean ride height on straights above 200 km/h: front ${fmt(A.rh.front,1)} mm, rear ${fmt(A.rh.rear,1)} mm.`, "high"); }
+    const B=P.rhBest, lowDrag=A.vmax>315;
+    if (B && !lowDrag){
+      const push=end=>findSet(run,(p,k)=>k.startsWith("pushrodlength") && p.includes("."+end+".")), cap=x=>Math.max(-3,Math.min(3,Math.round(x*2)/2)), sg=v=>(v>0?"+":"−")+Math.abs(v);
+      const dF=B.F!=null ? B.F-A.rh.front : (A.rh.front>15 ? -1 : 0), dR=B.R!=null ? B.R-A.rh.rear : 0, tol=P.rhTol||2.5;
+      const fOut=B.F!=null ? Math.abs(dF)>tol : dF<0, rOut=Math.abs(dR)>tol;
+      if (fOut || rOut){
+        const opts=[], fP=push("front"), rP=push("rear");
+        if (rOut && rP) opts.push(O(`Rear pushrod length ${sg(cap(dR))} mm (about ${sg(cap(dR))} mm rear ride height)`, C(rP, cap(dR))));
+        if (fOut && fP) opts.push(O(`Front pushrod length ${sg(cap(B.F!=null?dF:-1))} mm`, C(fP, cap(B.F!=null?dF:-1))));
+        if (fOut && rOut && fP && rP) opts.unshift(O(`Both: front ${sg(cap(B.F!=null?dF:-1))} mm, rear ${sg(cap(dR))} mm`, C(fP, cap(B.F!=null?dF:-1)), C(rP, cap(dR))));
+        const loose = A.osExit>OS || A.osEntry>OS || A.highSpeed.med<US_LOOSE;
+        add(rOut && dR>0 && loose ? 1 : 2, "Aero platform", `Ride height at speed ${fmt(A.rh.front,1)} / ${fmt(A.rh.rear,1)} mm; the manual's most-downforce heights are ${B.F!=null?B.F:"as low as possible"} / ${B.R} mm`,
+          opts,
+          `${B.src}. Rake (rear higher than front) moves the aero balance forward: more rake = more oversteer in fast corners, less rake = more understeer. ${rOut && dR>0 && loose?"The car is already loose, so raising the rear may need a wing click with it. ":""}Changed 3 mm at most per run. If you're trimming for top speed instead, lower than these is less drag and that's fine. ${P.rhHow||""}`,
+          `Mean ride height on straights above 200 km/h (${(A.rh.nFast/run.tick).toFixed(0)} s of data); top speed ${fmt(A.vmax,0)} km/h. The pushrod changes the static height about 1:1; the heave / third springs change how far it drops at speed.`, "medium"); }
+    }
+  } catch(e){ console.error("gtp rh", e); } }
   // Aero platform. The manual says the 40/55 mm targets are telemetry ride heights (mean of LF/RF and LR/RR).
   if (A.rh && S.frontRH && A.rh.nFast>30){
     const AW=P.aeroWin&&P.aeroWin.df, outW=(v,w)=>v<w[0]?v-w[0]:v>w[1]?v-w[1]:0, df=AW?outW(A.rh.front,AW.f):A.rh.front-S.frontRH, dr=AW?outW(A.rh.rear,AW.r):A.rh.rear-S.rearRH, tol=AW?0.5:S.rhTol, tgtF=AW?`window ${AW.f[0]}–${AW.f[1]}`:`target ${S.frontRH} ±${tol}`, tgtR=AW?`window ${AW.r[0]}–${AW.r[1]}`:`target ${S.rearRH} ±${tol}`;
@@ -1559,7 +1630,7 @@ function suggest(run, A){
     let n=1, lt="", wrong=false; if (LE && Number.isFinite(LE.sr) && Math.abs(LE.sr)>=0.01){ const need=1-srNow, step=-LE.sr; if (Math.sign(step)===Math.sign(need)) { n=Math.min(3,Math.max(1,Math.round(Math.abs(need)/Math.abs(step)))); lt=` Learned from your ${LE.n} change${LE.n===1?"":"s"} of it: one click moved the bump / rebound speed ratio ${LE.sr>=0?"+":"−"}${Math.abs(LE.sr).toFixed(2)}, so ${n} click${n>1?"s":""} (now ${srNow.toFixed(2)}).`; } else { wrong=true; lt=` When you changed it before, the ratio moved the other way (${LE.sr>=0?"+":"−"}${Math.abs(LE.sr).toFixed(2)} a click), so the other option comes first.`; } }
     const alt=f.lean==="bump" ? (f.part==="low"?"lowspeedrebound":"highspeedrebound") : (f.part==="low"?"lowspeedcompression":"highspeedcompression");
     add(1,"Dampers",`${who} ${f.lean==="bump"?(pl?"compress":"compresses"):(pl?"extend":"extends")} more slowly than ${pl?"they":"it"} ${f.lean==="bump"?(pl?"extend":"extends"):(pl?"compress":"compresses")}`,
-      (o=>wrong?o.reverse():o)([O(`${f.label[0].toUpperCase()+f.label.slice(1)} −${n}, ${f.where}`, C(ent,-n)), O(`${f.lean==="bump"?(f.part==="low"?"Low":"High")+"-speed rebound":(f.part==="low"?"Low":"High")+"-speed compression"} +1, ${f.where}`, C(SET.damp(run,f.end,alt),+1))]),
+      (o=>wrong?o.reverse():o)([O(`${f.label[0].toUpperCase()+f.label.slice(1)} −${n}, ${f.where}`, C(ent,-n)), O(`${f.lean==="bump"?(f.part==="low"?"Low":"High")+"-speed rebound":(f.part==="low"?"Low":"High")+"-speed compression"} +1, ${f.where}`, C(SET.damp(run,f.end,alt),+1)), O(`Both: ${f.label} −1 and ${f.lean==="bump"?(f.part==="low"?"low":"high")+"-speed rebound":(f.part==="low"?"low":"high")+"-speed compression"} +1, ${f.where}`, C(ent,-1), C(SET.damp(run,f.end,alt),+1))]),
       grp.map(j=>j.fix.why).join(" ")+" Bringing bump and rebound back into proportion keeps the tyre working evenly over the bumps."+lt, grp.map(j=>j.fix.ev).join(" "), LE&&!wrong&&LE.n>=2?"medium":"low"); } } catch(e){ console.error("dampbal fix", e); }
   // Track surface and character: softer / mechanical vs stiffer / aero
   const TS = trackType(A);
@@ -1567,17 +1638,27 @@ function suggest(run, A){
     const both = (fn,d) => [front(fn,d), rear(fn,d)];
     const arbM = !!arbModel(run,A);   // when the anti-roll bar model can run, IT picks the bars (it already accounts for the track surface)
     const hsc = d => [C(SET.damp(run,"front","highspeedcompression"),d), C(SET.damp(run,"rear","highspeedcompression"),d)];
-    if (TS.surf==="Bumpy")
+    // iRacing's shock tuning guide: on bumps, too little high-speed compression lets the chassis hit the track (more compression and a
+    // higher, more linear slope hold it up); too much and the tyre loses contact (less compression, lower slope). Smooth tracks want
+    // LOWER high-speed compression and a digressive (low) slope, so small bumps go into the dampers instead of moving the body.
+    const slopeE = SET.damp(run,"front","hscslope") || SET.damp(run,"rear","hscslope"), slp = d => [C(SET.damp(run,"front","hscslope"),d), C(SET.damp(run,"rear","hscslope"),d)];
+    const floorBumps = (A.bottom||[]).some(p=>p.phase==="bump" && p.hardLaps>=Math.max(2, Math.ceil(p.of*0.5)));
+    if (TS.surf==="Bumpy" && floorBumps)
+      add(2,"Track",`${TS.surf} track: the floor hits the ground over the bumps, so more high-speed compression`,
+        [O("High-speed compression +1, front and rear", hsc(+1)), ...(slopeE?[O("High-speed compression slope +1 (more linear), front and rear", slp(+1))]:[])],
+        "iRacing's shock tuning guide: if the high-speed compression is too low for the bumps, the suspension collapses and the chassis hits the track. A bit more compression, or a higher (more linear) slope, absorbs the bump and holds the car up over it. Set the slope first, then fine-tune the clicks.",
+        `Bottoming over bumps on most laps at ${(A.bottom||[]).filter(p=>p.phase==="bump"&&p.hardLaps).map(p=>p.name||fmt(p.d/1000,2)+" km").join(", ")}; `+`${Number.isFinite(TS.sh)&&TS.sh>0?`Wheels move ${fmt(TS.sh,0)} mm/s over the bumps on the straights (90th percentile; GT3: under 38 smooth, 48+ bumpy)`:`Vertical vibration on the straights ${fmt(TS.sd,2)} m/s²`}; ${TS.mix}.`, "medium");
+    else if (TS.surf==="Bumpy")
       add(TS.kind==="fast"?1:2,"Track",`${TS.surf} track with ${TS.kindTxt}: go softer and more mechanical`,
-        TS.kind==="fast" ? [O("High-speed compression −1 front and rear", hsc(-1))]
+        TS.kind==="fast" ? [O("High-speed compression −1 front and rear", hsc(-1)), ...(slopeE?[O("High-speed compression slope −1, front and rear", slp(-1))]:[])]
           : [O("High-speed compression −2, front and rear", hsc(-2)), ...(arbM?[]:[O("Both anti-roll bars −1", C(SET.frontArb(run),-1), C(SET.rearArb(run),-1))]), O("Bump rubber gap +2 mm all round (more travel)", both(SET.bump,+2))],
-        TS.kind==="fast" ? "The road is bumpy but the lap is mostly fast corners, where you need the aero platform. So only soften the high-speed damping, which soaks up the bumps, and keep springs and anti-roll bars for the aero."
-          : "On a bumpy track a stiff car skips over the bumps and the tyres lose contact. Softer high-speed damping, softer anti-roll bars and more suspension travel keep the tyres on the road. With mostly slow corners, mechanical grip matters more than aero.",
+        (TS.kind==="fast" ? "The road is bumpy but the lap is mostly fast corners, where you need the aero platform. So only soften the high-speed damping, which soaks up the bumps, and keep springs and anti-roll bars for the aero."
+          : "On a bumpy track a stiff car skips over the bumps and the tyres lose contact. Softer high-speed damping, softer anti-roll bars and more suspension travel keep the tyres on the road. With mostly slow corners, mechanical grip matters more than aero.")+" The floor isn't hitting the ground over the bumps; if it starts to, go the other way (iRacing's shock guide: too little high-speed compression lets the chassis hit the track).",
         `${Number.isFinite(TS.sh)&&TS.sh>0?`Wheels move ${fmt(TS.sh,0)} mm/s over the bumps on the straights (90th percentile; GT3: under 38 smooth, 48+ bumpy)`:`Vertical vibration on the straights ${fmt(TS.sd,2)} m/s²`}; ${TS.mix}.`, "low");
     else if (TS.surf==="Smooth" && TS.kind==="fast")
-      add(1,"Track",`Smooth track with ${TS.kindTxt}: you can run stiffer for the aero`,
-        [...(arbM?[]:[O("Both anti-roll bars +1", C(SET.frontArb(run),+1), C(SET.rearArb(run),+1))]), ...((A.osKerb>0.4 || dWork("F")>-2 && dWork("R")>-2) ? [] : [O("High-speed compression +1, front and rear", hsc(+1))])],
-        "On a smooth, fast track the car makes most of its grip from aero, and aero works best when the car sits still. "+((A.osKerb>0.4 || dWork("F")>-2 && dWork("R")>-2) ? `Stiffer anti-roll bars keep the platform steady. Leave the dampers: ${A.osKerb>0.4?"the car already slides after kerb strikes":`they're working as hard as usual here (${[dTxt("F"),dTxt("R")].filter(Boolean).join(", ")})`}.` : "Stiffer anti-roll bars and damping keep the platform steady, and there are few bumps to punish it."),
+      add(1,"Track",`Smooth track with ${TS.kindTxt}: stiffer bars for the aero, softer high-speed damping`,
+        [...(arbM?[]:[O("Both anti-roll bars +1", C(SET.frontArb(run),+1), C(SET.rearArb(run),+1))]), ...((A.osKerb>0.4 || floorBumps || dWork("F")>-2 && dWork("R")>-2) ? [] : [O("High-speed compression −1, front and rear", hsc(-1)), ...(slopeE?[O("High-speed compression slope −1 (more digressive), front and rear", slp(-1))]:[])])],
+        "On a smooth, fast track the car makes most of its grip from aero, and aero works best when the car sits still. "+((A.osKerb>0.4 || dWork("F")>-2 && dWork("R")>-2) ? `Stiffer anti-roll bars keep the platform steady. Leave the dampers: ${A.osKerb>0.4?"the car already slides after kerb strikes":`they're working as hard as usual here (${[dTxt("F"),dTxt("R")].filter(Boolean).join(", ")})`}.` : "Stiffer anti-roll bars keep the platform steady. iRacing's shock tuning guide: on a smooth track, lower high-speed compression (and a lower, digressive slope) soaks up the small bumps without moving the body around; the odd light touch of the floor matters less here than a steady aero platform."),
         `${Number.isFinite(TS.sh)&&TS.sh>0?`Wheels move ${fmt(TS.sh,0)} mm/s over the bumps on the straights (90th percentile; GT3: under 38 smooth, 48+ bumpy)`:`Vertical vibration on the straights ${fmt(TS.sd,2)} m/s²`}; ${TS.mix}.`, "low");
     else if (TS.surf==="Smooth" && TS.kind==="slow" && !arbM)
       add(1,"Track",`Smooth track with ${TS.kindTxt}: favour mechanical grip`,
@@ -1834,7 +1915,7 @@ function suggest(run, A){
     if (rough>700 && !(A.osKerb>0.4))
       add(1,"Dampers",`${End} suspension sees big bump hits (${fmt(rough,0)} mm/s peaks)`,
         [O(`${End} high-speed compression −1`, C(SET.damp(run,end,"highspeedcompression"),-1))],
-        "The suspension takes big hits from bumps and kerbs. Softer high-speed compression soaks them up and keeps the tyres on the road (on smooth tracks, stiffer is better).",
+        "The suspension takes big hits from bumps and kerbs. Softer high-speed compression soaks them up and keeps the tyres on the road. If the floor starts hitting the ground over the bumps, go the other way (iRacing's shock guide).",
         `99th-percentile shock speed, ${L}/${R}.`,"low");
   }
   if (A.rh && Number.isFinite(A.rh.splBrk) && A.rh.splBrk<4)
@@ -1868,12 +1949,12 @@ function suggest(run, A){
       add(Math.abs(X.us0-X.target)>0.6?2:1, "Balance", `Anti-roll bars: ${[X.pick.fi!==X.F.i?`front ${X.F.vals[X.F.i]} → ${X.pick.fv}`:"", X.pick.ri!==X.R.i?`rear ${X.R.vals[X.R.i]} → ${X.pick.rv}`:""].filter(Boolean).join(", ")}`,
         [O(`Front ARB ${X.pick.fv}, rear ARB ${X.pick.rv}`, ...ch)], X.why, `Roll-stiffness split now ${(X.base.phi*100).toFixed(1)}% front, after ${(X.pick.phi*100).toFixed(1)}%. Sensitivity: ${X.Gsrc}.`, "high"); } }
   // damper histograms: when both wheels of an axle ask for the same change, suggest it for that end
-  { const D=A.damp||{}, KN={lowspeedrebound:"low-speed rebound", lowspeedcompression:"low-speed compression", highspeedcompression:"high-speed compression"};
+  { const D=A.damp||{}, KN={lowspeedrebound:"low-speed rebound", lowspeedcompression:"low-speed compression", highspeedcompression:"high-speed compression", highspeedrebound:"high-speed rebound"};
     for (const [end,End,cs] of [["front","Front",["LF","RF"]],["rear","Rear",["LR","RR"]]]){
       if (!cs.every(c=>D[c])) continue; const S2=cs.map(c=>dampShape(D[c]));
       for (const x of S2[0].ch){ const y=S2[1].ch.find(z=>z.kind===x.kind && z.d===x.d); if (!y) continue;
         add(x.strong||y.strong?2:1, "Dampers", `${End} ${KN[x.kind]}: the shock histograms ask for ${x.d>0?"more":"less"}`,
-          [O(`${End} ${KN[x.kind]} ${x.d>0?"+1":"−1"}`, C(SET.damp(run,end,x.kind), x.d))],
+          [O(`${End} ${KN[x.kind]} ${x.d>0?"+1":"−1"}`, C(SET.damp(run,end,x.kind), x.d)), ...(/^highspeed/.test(x.kind) && SET.damp(run,end,x.kind==="highspeedrebound"?"hsrslope":"hscslope") ? [O(`${End} ${KN[x.kind]} slope ${x.d>0?"+1":"−1"}`, C(SET.damp(run,end,x.kind==="highspeedrebound"?"hsrslope":"hscslope"), x.d))] : [])],
           `${cs[0]}: ${x.why}. ${cs[1]} shows the same. ${x.kind==="highspeedcompression"?"High-speed damping deals with bumps and kerbs.":"Low-speed damping controls how the car moves when you brake, turn and accelerate."} One click, then compare the histograms on the next run.`,
           cs.map((c,i)=>`${c} ${S2[i].name}, ${S2[i].lean} (Bowley skew ${fmt(D[c].bowley,2)}, Moors kurtosis ${fmt(D[c].moors,2)}), LS bump ${Math.round(D[c].lsB*100)}% / LS rebound ${Math.round(D[c].lsR*100)}% / HS ${Math.round((D[c].hsB+D[c].hsR)*100)}%`).join("; ")+".", "medium"); } } }
   // dampers from what this car did at every other track: this track works an axle's dampers clearly harder than your usual → the click that brings it back
@@ -1887,6 +1968,14 @@ function suggest(run, A){
         `This track is ${X.rough&&X.roughTyp?`${Math.round((X.rough/X.roughTyp-1)*100)}% bumpier than`:"bumpier than"} your usual track in this car, so the ${end} dampers are predicted to spend ${x.pred.toFixed(1)}% of the lap at high shaft speed against your usual ${x.typ.toFixed(1)}%. On your other tracks each click of ${DK_LABEL[lev.k]} took ${(-lev.b).toFixed(1)}% off that, so ${raw} click${raw>1?"s":""} bring${raw>1?"":"s"} it back towards what the car is used to. Too stiff loses grip over the kerbs, so go one click at a time.`,
         `Cross-track damper model: ${X.n} stints at ${X.tracks} tracks; ${DK_LABEL[lev.k]} ${lev.b.toFixed(2)}% ±${lev.se.toFixed(2)} per click.`, X.tracks>=3?"medium":"low");
       if (out.length) out[out.length-1].cross=true; } } catch(e){}
+  // iRacing's shock guide: a damper's range covers every track from bumpy to smooth, so the minimum is usually too little damping and the
+  // maximum too much; a click at either end is worth checking (only where the car's range is known)
+  { const ends=[]; for (const e of run.setupFlat.filter(e=>/^carsetup\.dampers\./i.test(e.path))){ const L=limitsFor(run,e), n=numParts(e.raw); if (!L||!n||!Number.isFinite(L.min)||!Number.isFinite(L.max)||L.max-L.min<4) continue;
+      if (n.v<=L.min || n.v>=L.max) ends.push({e, v:n.v, lo:n.v<=L.min, L}); }
+    if (ends.length) add(1,"Dampers",`${ends.length} damper setting${ends.length>1?"s are":" is"} at the end of ${ends.length>1?"their":"its"} range`,
+      [O("One click back towards the middle", ...ends.map(x=>C(x.e, x.lo?+1:-1)))],
+      "iRacing's shock tuning guide: the ranges are built to cover every kind of track, so the minimum is usually too little damping and the maximum too much. The last bit of speed is usually somewhere in the middle. Dampers are fine-tuning, though: springs, ride heights and alignment do most of the work.",
+      ends.map(x=>`${x.e.path.split(".").slice(-2).join(" ")} ${x.v} (range ${x.L.min}–${x.L.max})`).join("; ")+".", "low"); }
   // damper rule of thumb: bump (compression) set lower than the matching rebound
   for (const [end,End] of [["front","Front"],["rear","Rear"]]) for (const [sp,Sp] of [["low","low-speed"],["high","high-speed"]]){
     const bE=findDamp(run,end,sp+"speedcompression"), rE=findDamp(run,end,sp+"speedrebound"); if (!bE || !rE || bE[0]===rE[0]) continue;
@@ -3746,7 +3835,7 @@ function render(){
     programme: () => safe(()=>{ PROG_RUN=progRun(run); return (PROG_RUN!==run?`<p class="muted" style="margin:0 0 8px;font-size:13px">Showing the car you're live in: <b>${esc(PROG_RUN.carName)}</b> at <b>${esc(((PROG_RUN.info.WeekendInfo||{}).TrackDisplayName)||"")}</b>, from its garage setup.</p>`:"") + testProgHTML(PROG_RUN); },"testProg"),
     learn: () => learnHTML(run) + safe(()=>setupModelHTML(run),"setupModel") + safe(()=>testNextHTML(run, A),"testNext"),
     dampers: () => (()=>{ try { return rollHTML(run, A); } catch(e){ console.error("roll", e); return ""; } })() + (Object.keys(A.damp||{}).length?`<section><h2>Dampers <small>shock speed histograms, all laps used · right = compression (bump), left = extension (rebound)</small></h2>
-   ${(()=>{ const R=dampRef(run); return `<p class="muted" style="font-size:12px;margin:0 0 6px" data-keep>All four on the same scale, as a share of the time in each 10 mm/s. Dashed lines: the ±40 mm/s split between low speed (body movement) and high speed (bumps, kerbs). ${R?`Black line: <b>${esc(R.label)}</b> in the same car, for comparison.`:`Open or drive another stint in this car to see it drawn over this one.`}</p>`; })()}
+   ${(()=>{ const R=dampRef(run); return `<p class="muted" style="font-size:12px;margin:0 0 6px" data-keep>All four on the same scale, as a share of the time in each 10 mm/s. Dashed lines: the ±40 mm/s split between low speed (body movement) and high speed (bumps, kerbs), iRacing's 1.5 in/s. The shape to aim for (iRacing's shock tuning guide): a "curved triangle", most time in the low-speed bars, bump and rebound about even, low shoulders. A bar too tall: less damping for that zone; too short: more. ${R?`Black line: <b>${esc(R.label)}</b> in the same car, for comparison.`:`Open or drive another stint in this car to see it drawn over this one.`}</p>`; })()}
    <div class="dampgrid">${["LF","RF","LR","RR"].filter(c=>A.damp[c]).map(c=>`<div><b>${c}</b> <span class="muted" style="font-size:11px">spread ±${fmt(A.damp[c].sd,0)} mm/s${(()=>{ const R=dampRef(run); return R&&Number.isFinite(R.sd[c])?` (other stint ±${fmt(R.sd[c],0)})`:""; })()}</span><canvas id="dh${c}"></canvas></div>`).join("")}</div>
    <div class="tablewrap" style="margin-top:10px"><table><tr><th></th><th>Low-speed bump</th><th>Low-speed rebound</th><th>High-speed bump</th><th>High-speed rebound</th><th>95% bump / rebound speed</th><th>Peak (99%)</th></tr>
    ${["LF","RF","LR","RR"].filter(c=>A.damp[c]).map(c=>{const d=A.damp[c]; return `<tr><td>${c}</td><td>${fmt(d.lsB*100,0)}%</td><td>${fmt(d.lsR*100,0)}%</td><td>${fmt(d.hsB*100,0)}%</td><td>${fmt(d.hsR*100,0)}%</td><td>${fmt(d.p95B,0)} / ${fmt(d.p95R,0)} mm/s (${fmt(d.p95B/d.p95R,2)})</td><td>${fmt(d.p99,0)} mm/s</td></tr>`;}).join("")}</table></div>
@@ -5162,7 +5251,7 @@ const DRIVER = [
   [/^Dampers\|Splitter nearly touches/, "The nose dives too far under braking", "No scraping or bouncing on the brakes", "Slowing the dive keeps the splitter off the ground, so front grip doesn't come and go in the braking zone."],
   [/^Dampers\|/, "The shock absorbers need a tweak", "The car settles quicker after bumps and kerbs", "Dampers control how fast the car moves on its springs. Getting bump and rebound in balance keeps the tyres pressed onto the road."],
   [/^Track\|Bumpy/, "Bumpy track: soften the car", "The car rides the bumps instead of skipping over them: more grip and fewer surprises", "On a bumpy track a tyre that stays on the ground grips more than a stiff car that skips. Give up a little aero precision for mechanical grip."],
-  [/^Track\|.*stiffer/, "Smooth track: you can run the car stiffer", "Sharper response and a steadier car at speed", "When the track is smooth, a stiffer car holds the floor at its best height without losing grip over bumps."],
+  [/^Track\|.*stiffer/, "Smooth track: stiffer bars, softer high-speed damping", "A steadier car at speed", "When the track is smooth, stiffer anti-roll bars hold the floor at its best height, and lower high-speed compression lets the small bumps go into the dampers instead of moving the body (iRacing's shock tuning guide)."],
   [/^Track\|/, "Smooth, slow track: set up for mechanical grip", "More grip in the slow corners", "With mostly slow corners on a smooth surface, softer bars and springs give the tyres more grip where the lap time is."],
   [/^Brakes\|(Rear unstable|Rear tyres lock)/, "The rear gets nervous under braking", "Straight, stable stops, so you can brake later with confidence", "Brake bias decides how much work the front and rear brakes do. More to the front stops the rear tyres locking or stepping out."],
   [/^Brakes\|/, "The front tyres do all the braking", "Shorter stops and fewer front lock-ups", "Moving the bias back lets the rear tyres help stop the car, as long as the rear stays calm."],
@@ -6312,23 +6401,28 @@ const GUIDE = [
  ["Tyres", [
   ["Starting pressure","The air in the tyre when you leave the pits; it rises as the tyre heats up.","Less air: more grip, the tyre warms up faster, but more drag and more heat over a long run.","More air: sharper steering and less drag, but less grip."],
   ["Camber","How much the top of the wheel leans in towards the car.","More (more negative): more grip in corners, but less grip under braking and faster wear on the inside edge.","Less: better braking and longer tyre life, less cornering grip."],
-  ["Tyre temperatures","Read after a run: inside, middle and outside of each tyre.","Inside much hotter than outside: too much camber. Middle hotter than the edges: too much pressure.","Edges hotter than the middle: too little pressure. Inside barely hotter than outside: not enough camber."]]],
+  ["Tyre temperatures","Read after a run: inside, middle and outside of each tyre. iRacing's setup guide: the inside about 5°C (3–8°C) hotter than the outside on the garage reading.","Inside much hotter than outside: too much camber. Middle hotter than the edges: too much pressure.","Edges hotter than the middle: too little pressure. Inside barely hotter than outside: not enough camber."],
+  ["Caster","How far the steering axis leans back. Changing it often moves the camber too.","More: heavier steering with more feedback, more camber gain as you steer.","Less: lighter steering. Too much caster can make the car unstable on exits and through fast corners."]]],
  ["Aero", [
   ["Rear wing","How steep the rear wing is set.","More wing: more grip in fast corners, the rear feels planted, slower on the straights, more understeer.","Less wing: faster on the straights, rear lighter in fast corners, more oversteer."],
   ["Ride height","How high the car sits. The floor makes most of the downforce, so small changes matter.","Higher front / lower rear: less front grip, more stable in fast corners.","Lower front / higher rear (more rake): more front grip at speed, the rear gets lighter."],
+  ["Carry only the wing you need","Drag costs you on every straight, where the passing happens.","Test: once the balance is right, lower front and rear by the same share (to keep the balance) and compare lap times.","Pick the most important fast corner and run just enough wing to take it comfortably."],
+  ["Pushrod length","Sets the ride height without changing the spring preload (prototypes, GTP).","Longer front: front higher, more understeer. Longer rear: rear higher, more rake, more oversteer (and less rear braking, so the bias may need to come forward).","Shorter: that end lower, more grip at that end."],
   ["Splitter height","The front lip's height off the ground. You can't set it directly; it follows the ride heights.","Too low: it scrapes and the car suddenly loses grip.","Some cars have a minimum for tech inspection (Acura: 50 mm)."]]],
  ["Springs, anti-roll bars, bump rubbers", [
-  ["Springs","How stiff each corner is.","Stiffer: the car stays at the same height at speed (good for aero) but grips less over bumps.","Softer: more grip over bumps and in slow corners, but the car moves around more at speed."],
+  ["Springs","How stiff each corner is. Run them as soft as you can without bottoming, either the floor on the track or the suspension on its bump stops.","Stiffer: the car stays at the same height at speed (good for aero) but grips less over bumps. Stiffer front: more understeer; stiffer rear: less understeer on exit.","Softer: more grip over bumps and in slow corners, but the car moves around more at speed."],
+  ["Heave and third springs","Prototypes and GTP: springs that only work when the whole axle moves up and down, not in roll.","Stiffer: the car holds its height at speed (steadier aero) without changing the roll balance; harsher over bumps.","Softer: more grip over rough surfaces; the car sinks further at speed (BMW's manual: run the front heave as soft as you can)."],
   ["Front anti-roll bar","Stops the front from leaning in corners.","Stiffer: more understeer, sharper response.","Softer: more front grip, the car turns better."],
   ["Rear anti-roll bar","Stops the rear from leaning in corners.","Stiffer: more oversteer, the car rotates more.","Softer: more rear grip, more stable."],
   ["Bump rubber gap","How far the suspension moves before it hits a rubber stop.","Smaller gap: holds the car up sooner (stable at high speed), but harsh over bumps and slow corners.","Bigger gap: more travel and grip over bumps, but the car can sink further at speed."]]],
  ["Dampers", [
   ["Low-speed compression","How quickly the car squats onto a corner when you brake, steer or accelerate.","More: sharper turn-in and quicker weight transfer; at the rear, more understeer on throttle.","Less: softer, more grip, slower to react."],
   ["Low-speed rebound","How quickly a corner rises back up.","More: the car stays flatter (rear lifts less when braking = more stable), but too much can lift a tyre off the road.","Less: the wheel follows the road better; front low-speed rebound less = less understeer on throttle."],
-  ["High-speed compression","How the suspension handles bumps and kerbs.","More: steadier aero platform, better on smooth tracks.","Less: soaks up bumps and kerbs, better on rough tracks."],
-  ["High-speed rebound","How the suspension recovers after a bump or kerb.","More: calmer after kerbs.","Less: the wheel comes back down faster. Wrong either way and the car bounces."]]],
+  ["High-speed compression","How the suspension handles bumps and kerbs.","More: holds the chassis up over big bumps (when the floor hits the ground on a bumpy track).","Less: soaks up small bumps and kerbs without moving the body; smooth tracks want less (iRacing's shock guide)."],
+  ["High-speed rebound","How the suspension recovers after a bump or kerb.","More: calmer after kerbs.","Less: the wheel comes back down faster. Wrong either way and the car bounces. Set it close to the high-speed compression (iRacing's shock guide)."],
+  ["High-speed slope","The shape of the high-speed side, on cars that have it (GTP, NASCAR).","Higher: more linear, holds the car up over big bumps (bumpy tracks).","Lower: more digressive, soaks up small bumps and kerbs (smooth tracks). Set the slope first, then the clicks."]]],
  ["Differential", [
-  ["Preload","How much the rear wheels are always locked together, even off the throttle.","More: calmer on the brakes and on turn-in, better drive out of slow corners, but more push off throttle and snappier on throttle.","Less: rotates more on turn-in, gentler on throttle, but less stable on the brakes."],
+  ["Preload","How much the rear wheels are always locked together, even off the throttle.","More: calmer on the brakes and on turn-in, better drive out of slow corners, but more push off throttle and snappier on throttle.","Less: rotates more on turn-in, gentler on throttle, but less stable on the brakes. If the car twitches as you go on and off the throttle mid-corner, take some preload out."],
   ["Friction faces","How hard the diff locks when you're on the throttle or the brakes.","More: less inside-wheel spin, but more oversteer on throttle and more push when coasting.","Less: gentler on throttle, but the inside wheel spins more over kerbs."]]],
  ["Brakes and in-car", [
   ["Brake bias","How much of the braking goes to the front.","Forward (higher %): more stable, but the fronts lock sooner.","Rearward: shorter stops and better rotation, but the rear can lock or slide."],
@@ -6609,7 +6703,9 @@ function dampShape(d){
   // bump against rebound is decided in "Damper balance" (dampBalanceHTML): time AND speed have to agree, and the same lean at another track
   if (name==="peaked" && hs<0.08) ch.push({kind:"lowspeedcompression", d:-1, strong:d.moors>1.8, why:"a tall, narrow peak: the corner hardly moves, stiff for this track; softer low-speed damping gives more mechanical grip"});
   if (name==="flat") ch.push({kind:"lowspeedcompression", d:+1, strong:d.moors<0.95, why:"a flat, wide spread with no clear centre: the corner moves a lot, so more low-speed damping steadies the platform"});
-  const HL=d.hsLim||0.15; if (hs>HL) ch.push({kind:"highspeedcompression", d:-1, strong:hs>HL+0.10, why:`${pc(hs)} of the time at high shock speed (bumps and kerbs): softer high-speed compression keeps the tyre on the road`});
+  const HL=d.hsLim||0.15; if (hs>HL){ ch.push({kind:"highspeedcompression", d:-1, strong:hs>HL+0.10, why:`${pc(hs)} of the time at high shock speed (bumps and kerbs): softer high-speed compression keeps the tyre on the road`});
+    // iRacing's shock guide: high "shoulders" on BOTH sides of the low-speed bars = reduce all high-speed settings (and the slope a click or two)
+    if (d.hsR>HL*0.4 && d.hsB>HL*0.4) ch.push({kind:"highspeedrebound", d:-1, strong:false, why:`high-speed time on both sides (bump ${pc(d.hsB)}, rebound ${pc(d.hsR)}): iRacing's shock guide calls these shoulders and lowers all the high-speed settings`}); }
   const says = name==="two humps" ? "two humps: usually two kinds of track (smooth sections and kerbs/bumps), so read the low- and high-speed parts separately"
     : name==="peaked" ? "a tall, narrow peak with long tails: mostly still, with sharp hits" : name==="flat" ? "flat and wide: lots of movement, no settled centre" : "a normal bell";
   return {name, lean, most, ch, says};
@@ -7544,6 +7640,31 @@ const CHAR = {
     weak:["Low mechanical grip in slow corners","Very sensitive to ride height and rake: bottoming kills the aero","Needs heat in the tyres before it grips"],
     damp:"Platform first: the heave (front) and third (rear) springs and the dampers hold the ride height at speed. Change one thing at a time; small changes matter.",
     note:"The anti-roll bar blades are P1 (softest) to P5 (stiffest); front ride height comes from the torsion bar turns." },
+  acuraarx06gtp: { layout:"prototype",
+    good:["Most downforce of the field at its best heights (about 25 / 45 mm)","Strong diff: preload alone changes entry and exit a lot"],
+    weak:["Sensitive to rake: the rear pushrod moves the aero balance everywhere","A soft rear heave lets the rear sink under its 45 mm best and costs mid-corner downforce"],
+    damp:"High-speed compression slope shapes the bump side: lower slope soaks up kerbs and rough surfaces, higher slope holds the car up over bumps. The front roll damper (low and high speed linked) sets how quickly the outside tyre loads.",
+    note:"Manual: most downforce around 25 mm front / 45 mm rear on average. Wing +1 = more understeer; more than one click, start from the next downforce trim setup. Diff: lower ramp angle and more clutch plates = more locking (understeer); more preload = less rotation off throttle and more stability on entry. Hybrid: Balanced in the race, Attack only for a pass or the last lap. 89 L tank." },
+  bmwlmdh: { layout:"prototype",
+    good:["Efficient: least drag with both ends as low as they'll go","Big rear downforce at about 50 mm rear"],
+    weak:["Front heave needs to be as soft as you can run it: too stiff and the nose can't get low enough","Bottoms out if the front is run too low on bumpy tracks"],
+    damp:"Keep the front heave spring soft and catch the nose with the dampers; the rear third spring holds the rear near 50 mm.",
+    note:"Manual: most downforce with about 50 mm rear and the front as low as possible; least drag with both ends as low as possible without bottoming. Rear pushrod = rake = aero balance. More preload = less rotation off throttle, more stable on entry. 89 L tank." },
+  cadillacvseriesrgtp: { layout:"prototype",
+    good:["Most downforce at a lower rake than the others (about 20 / 35 mm)","Low-drag option: raise the front to about 30 mm"],
+    weak:["Rake moves the balance a lot: the rear pushrod is a strong balance tool"],
+    damp:"Front heave and rear third springs set the heights at speed; dampers fine-tune, as the shock guide says.",
+    note:"Manual: most downforce with about 20 mm front / 35 mm rear on average; least drag with the front nearer 30 mm. Rear pushrod = rake = aero balance. More preload = less rotation off throttle, more stable on entry. 89 L tank." },
+  porsche963gtp: { layout:"prototype",
+    good:["Most downforce around 25 / 45 mm, like the Acura","Strong diff for tuning entry and exit"],
+    weak:["A soft rear third spring lets the rear sink under 45 mm and costs mid-corner downforce"],
+    damp:"The front roll spring and roll damper take the place of a front anti-roll bar: more roll spring = more front roll stiffness (understeer).",
+    note:"Manual: most downforce with about 25 mm front / 45 mm rear on average. Wing +1 = more understeer; for more than one click, start from the next downforce trim setup. More preload = less rotation off throttle, more stable on entry. 89 L tank." },
+  ligierjsp320: { layout:"prototype",
+    good:["Neutral, forgiving prototype with real aero","Third and heave springs change pitch without changing roll"],
+    weak:["Loses downforce quickly if the heights at speed stray from the baseline's","Only diff preload to tune the diff"],
+    damp:"Set the aero balance first in the fast corners, then the mechanical balance with the bars and corner springs; dampers last.",
+    note:"Manual: less diff preload = more oversteer on entry and more understeer on exit (and the other way round). Dive planes LDF / MDF / HDF and the deck gurney add front and total downforce. Rear toe-in adds braking stability. Cross weight must stay 49.5–50.5%. ARB setting Soft / Medium / Hard fine-tunes each bar." },
 };
 // what gets more rotation in each part of the corner (and what it costs)
 const ROTATE = {
