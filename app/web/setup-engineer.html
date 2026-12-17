@@ -145,6 +145,12 @@ select{font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(-
 .opt{display:block;padding:4px 0;cursor:pointer}
 .opt.lim{opacity:.5;cursor:default}
 tr.chg td{color:var(--ink)}
+.evid{float:right;width:340px;margin:0 0 8px 16px;padding:6px 8px 4px;border:1px solid var(--line);border-radius:4px;background:var(--bg)}
+.evid.sm{float:none;width:auto;max-width:360px;margin:6px 0 4px}
+.evid figcaption{font-size:11px;color:var(--muted);line-height:1.35;margin-top:2px}
+.evid svg{display:block;font-family:ui-monospace,Consolas,monospace}
+.sugg::after{content:"";display:block;clear:both}
+@media (max-width:1000px){.evid{float:none;width:auto;max-width:420px;margin:6px 0}}
 /* ---------- workbook look (MoTeC-style): only in the app (html.wb), never in the PDF report ---------- */
 :root.wb:not(.x1):not(.x2){
   --bg:#15171b;--panel:#1d2026;--ink:#e3e6eb;--muted:#8d95a3;--line:#323844;--accent:#ff7a1a;
@@ -4157,7 +4163,7 @@ function statusHTML(run, A){
   for (const k of Object.keys(names)){
     const all=areaSug(run,k), big=all.filter(s=>s.pr>=2), minor=all.filter(s=>s.pr<2);
     if (big.length) for (const s of big.slice(0,2)){ const o=s.opts&&s.opts[0];
-      fix.push(`<li><b>${names[k]}: ${esc(s.title)}</b>${o?`<br><span class="muted">Change:</span> ${esc(o.label)}`:""}<br><span class="muted">Why:</span> ${esc(first(s.why))} <button class="ghost" data-goto="${k==="fuel"?"changes":k}" style="padding:0 8px;font-size:12px">more</button></li>`); }
+      fix.push(`<li><b>${names[k]}: ${esc(s.title)}</b>${o?`<br><span class="muted">Change:</span> ${esc(o.label)}`:""}<br><span class="muted">Why:</span> ${esc(first(s.why))} <button class="ghost" data-goto="${k==="fuel"?"changes":k}" style="padding:0 8px;font-size:12px">more</button>${evidenceHTML(run, s, "sm")}</li>`); }
     else { let t=""; try { t=good[k](); } catch(e){ t="Nothing to change."; }
       ok.push(`<li><b>${names[k]}</b>: ${esc(t)}${minor.length?` <span class="muted">(small one to try later: ${esc(lc(minor[0].title))})</span>`:""}</li>`); }
   }
@@ -5476,12 +5482,90 @@ function leverLines(run, o){
     if (ends.includes("front") && ends.includes("rear") && fn("front",up).replace(/front/g,"")===fn("rear",up).replace(/rear/g,"")) out.push(tidy(fn("",up)));
     else for (const e of ends) out.push(tidy(fn(e,up))); }
   return [...new Set(out)]; }
+// ---------- evidence charts: a small graph beside each finding, drawn from the stint's own data (like a worksheet) ----------
+const EVW=320, EVH=124, EVL=36, EVR=8, EVT=16, EVB=20;
+const EV_COL={LF:"var(--us)",RF:"var(--os)",LR:"var(--good)",RR:"var(--warn)"};
+const evNum=v=>Math.abs(v)>=100?v.toFixed(0):Math.abs(v)>=10?v.toFixed(1):v.toFixed(2);
+function evAxes(y0,y1,yS,unit){ let t=""; for (const f of [0,.5,1]){ const v=y0+(y1-y0)*f, y=yS(v);
+  t+=`<line x1="${EVL}" x2="${EVW-EVR}" y1="${y}" y2="${y}" style="stroke:var(--grid);stroke-width:1"/><text x="${EVL-4}" y="${y+3}" text-anchor="end" style="fill:var(--muted);font-size:9px">${evNum(v)}</text>`; }
+  return t+(unit?`<text x="${EVL-4}" y="${EVT-6}" text-anchor="end" style="fill:var(--muted);font-size:9px">${unit}</text>`:""); }
+function evRange(vals, pad=.1){ let a=Math.min(...vals), b=Math.max(...vals); if (!isFinite(a)||!isFinite(b)) return null; if (b-a<1e-6){ a-=1; b+=1; } const p=(b-a)*pad; return [a-p,b+p]; }
+function evLegend(items){ let x=EVW-EVR, out=""; for (const it of items.slice().reverse()){ const w=8+it.name.length*5.6; x-=w+8; out+=`<rect x="${x}" y="3" width="8" height="3" style="fill:${it.col}"/><text x="${x+11}" y="9" style="fill:var(--muted);font-size:9px">${it.name}</text>`; } return out; }
+// lines: series [{name,col,pts:[[x,y]],dash}], band [lo,hi], hl [{y,col}], vl [{x,col}], xfmt
+function evLine(series, o={}){
+  const pts=series.flatMap(s=>s.pts).filter(p=>isFinite(p[1])); if (pts.length<2) return "";
+  const xs=pts.map(p=>p[0]); let x0=Math.min(...xs), x1=Math.max(...xs); if (x1===x0) x1=x0+1;
+  const R=evRange([...pts.map(p=>p[1]), ...(o.band||[]), ...(o.hl||[]).map(h=>h.y)], .12); if (!R) return ""; const [y0,y1]=R;
+  const xS=x=>EVL+(x-x0)/(x1-x0)*(EVW-EVL-EVR), yS=y=>EVT+(1-(y-y0)/(y1-y0))*(EVH-EVT-EVB);
+  let g=evAxes(y0,y1,yS,o.unit);
+  if (o.band) g+=`<rect x="${EVL}" y="${yS(o.band[1])}" width="${EVW-EVL-EVR}" height="${Math.max(1,yS(o.band[0])-yS(o.band[1]))}" style="fill:var(--good);opacity:.13"/>`;
+  for (const h of o.hl||[]) g+=`<line x1="${EVL}" x2="${EVW-EVR}" y1="${yS(h.y)}" y2="${yS(h.y)}" style="stroke:${h.col||"var(--muted)"};stroke-dasharray:3 3"/>`;
+  for (const v of o.vl||[]) g+=`<line x1="${xS(v.x)}" x2="${xS(v.x)}" y1="${EVT}" y2="${EVH-EVB}" style="stroke:${v.col||"var(--muted)"};stroke-dasharray:3 3"/>`;
+  for (const s of series){ if (!s.pts.length) continue; g+=`<polyline points="${s.pts.map(p=>xS(p[0]).toFixed(1)+","+yS(p[1]).toFixed(1)).join(" ")}" style="fill:none;stroke:${s.col};stroke-width:1.6${s.dash?";stroke-dasharray:4 3":""}"/>`;
+    if (!o.noDots && s.pts.length<=40) g+=s.pts.map(p=>`<circle cx="${xS(p[0]).toFixed(1)}" cy="${yS(p[1]).toFixed(1)}" r="2" style="fill:${s.col}"/>`).join(""); }
+  const xf=o.xfmt||(x=>"L"+x); g+=`<text x="${EVL}" y="${EVH-6}" style="fill:var(--muted);font-size:9px">${xf(x0)}</text><text x="${EVW-EVR}" y="${EVH-6}" text-anchor="end" style="fill:var(--muted);font-size:9px">${xf(x1)}</text>`;
+  if (o.xmid!=null) g+=`<text x="${xS(o.xmid)}" y="${EVH-6}" text-anchor="middle" style="fill:var(--muted);font-size:9px">${xf(o.xmid)}</text>`;
+  return `<svg viewBox="0 0 ${EVW} ${EVH}" width="100%" role="img">${g}${evLegend(series.filter(s=>s.name))}</svg>`;
+}
+// bars: groups [{label, bars:[{v,col,name}], hi}], hl [{y,col}]
+function evBars(groups, o={}){
+  const vals=groups.flatMap(g=>g.bars.map(b=>b.v)).filter(isFinite); if (!vals.length) return "";
+  const R=evRange([...vals, 0, ...(o.hl||[]).map(h=>h.y), ...(o.base!=null?[o.base]:[])], .12); if (!R) return ""; let [y0,y1]=R; if (o.base!=null) y0=Math.min(o.base,...vals);
+  const yS=y=>EVT+(1-(y-y0)/(y1-y0))*(EVH-EVT-EVB), gw=(EVW-EVL-EVR)/groups.length, nb=Math.max(...groups.map(g=>g.bars.length)), bw=Math.min(16,(gw-8)/nb);
+  let g=evAxes(y0,y1,yS,o.unit); const zero=yS(o.base!=null?o.base:Math.max(y0,Math.min(0,y1)));
+  groups.forEach((gr,i)=>{ const gx=EVL+i*gw;
+    if (gr.hi) g+=`<rect x="${gx+1}" y="${EVT}" width="${gw-2}" height="${EVH-EVT-EVB}" style="fill:var(--accent);opacity:.09"/>`;
+    gr.bars.forEach((b,j)=>{ if (!isFinite(b.v)) return; const x=gx+(gw-nb*bw)/2+j*bw, y=yS(b.v); g+=`<rect x="${x.toFixed(1)}" y="${Math.min(y,zero).toFixed(1)}" width="${(bw-2).toFixed(1)}" height="${Math.max(1,Math.abs(zero-y)).toFixed(1)}" style="fill:${b.col}"><title>${gr.label} ${b.name||""}: ${evNum(b.v)}</title></rect>`; });
+    g+=`<text x="${gx+gw/2}" y="${EVH-6}" text-anchor="middle" style="fill:${gr.hi?"var(--ink)":"var(--muted)"};font-size:9.5px">${gr.label}</text>`; });
+  for (const h of o.hl||[]) g+=`<line x1="${EVL}" x2="${EVW-EVR}" y1="${yS(h.y)}" y2="${yS(h.y)}" style="stroke:${h.col||"var(--muted)"};stroke-dasharray:3 3"/>`;
+  return `<svg viewBox="0 0 ${EVW} ${EVH}" width="100%" role="img">${g}${evLegend(o.legend||[])}</svg>`;
+}
+const evLaps = A => (A.rep||[]).slice().sort((a,b)=>a.lap-b.lap);
+function evLapMax(run, l, ch){ const a=run.ch[ch]; if (!a) return NaN; let m=-Infinity; for (let i=l.s;i<l.e;i++) if (a[i]>m) m=a[i]; return m; }
+// which picture goes with which finding
+function evidenceFor(run, A, s){
+  const t=String(s.title||"")+" "+String(s.area||""), S=settingsFor(run), laps=evLaps(A);
+  const C=["LF","RF","LR","RR"];
+  if (/Aero platform|Aero trim/.test(s.area) && A.lapRH && A.lapRH.length>1){
+    const L=A.lapRH.filter(r=>r.rep!==false); const use=L.length>1?L:A.lapRH;
+    const fc=/fast corner/i.test(t), m=fc?null:t.match(/(?:about|target|best|says)\D{0,14}?([\d.]+)\s*(?:mm)?\s*\/\s*([\d.]+)/i), tg=m?[+m[1],+m[2]]:null;
+    return { svg: evLine([{name:"front",col:"var(--us)",pts:use.map(r=>[r.lap, fc?r.cF:r.sF])},{name:"rear",col:"var(--os)",pts:use.map(r=>[r.lap, fc?r.cR:r.sR])}], {unit:"mm", hl:tg?[{y:tg[0],col:"var(--us)"},{y:tg[1],col:"var(--os)"}]:[]}),
+      cap: (fc?"Ride height in fast corners, each clean lap":"Ride height at speed, each clean lap")+(tg?`; dashed = ${tg[0]} / ${tg[1]} mm from the finding`:"") }; }
+  if (s.area==="Gearing" && laps.length>1 && run.ch.Speed)
+    return { svg: evLine([{name:"top speed",col:"var(--accent)",pts:laps.map(l=>[l.lap, evLapMax(run,l,"Speed")*3.6])}], {unit:"km/h"}), cap:"Top speed each clean lap" };
+  if (/^(Balance|Corner entry|Corner exit)$/.test(s.area) && A.bins){
+    const ph=s.area==="Corner entry"?"entry":s.area==="Corner exit"?"exit":/entry|turn-in|brak/i.test(t)?"entry":/exit|throttle|power/i.test(t)?"exit":/mid/i.test(t)?"mid":"";
+    const groups=["entry","mid","exit"].map(p=>({label:p==="entry"?"Entry":p==="mid"?"Mid":"Exit", hi:p===ph, bars:["low","med","high"].map((sp,j)=>{ const b=A.bins[p+sp]; return {v:b&&b.n>30?b.med:NaN, col:["var(--muted)","var(--us)","var(--accent)"][j], name:["slow","medium","fast"][j]}; })}));
+    return { svg: evBars(groups, {unit:"deg", hl:[{y:US_PUSH,col:"var(--us)"},{y:US_LOOSE,col:"var(--os)"}], legend:[{name:"slow",col:"var(--muted)"},{name:"medium",col:"var(--us)"},{name:"fast",col:"var(--accent)"}]}),
+      cap:`Understeer angle by phase and speed: above the blue line pushes, below the orange line is loose (${fmt(A.osEntry,1)} / ${fmt(A.osMid,1)} / ${fmt(A.osExit,1)} slides a lap)` }; }
+  if (s.area==="Tyre wear" && A.wear && A.wear.t){
+    const groups=C.filter(c=>A.wear.t[c]).map(c=>({label:c, bars:["outer","mid","inner"].map((z,j)=>({v:A.wear.t[c][z], col:["var(--os)","var(--muted)","var(--us)"][j], name:z}))}));
+    return { svg: evBars(groups, {unit:"%", base:Math.min(...groups.flatMap(g=>g.bars.map(b=>b.v)))-2, legend:[{name:"outer",col:"var(--os)"},{name:"mid",col:"var(--muted)"},{name:"inner",col:"var(--us)"}]}), cap:"Tread left on each tyre: outside, middle, inside" }; }
+  if (s.area==="Tyres" && A.endTyres && A.endTyres.perLap && A.endTyres.perLap.length>1){
+    const P=A.endTyres.perLap, ser=f=>C.map(c=>({name:c,col:EV_COL[c],pts:P.filter(p=>p.t&&p.t[c]).map(p=>[p.lap, f(p.t[c])]).filter(p=>isFinite(p[1]))}));
+    if (/camber|inside|outside|edge/i.test(t)) return { svg: evLine(ser(x=>x.inner-x.outer), {unit:"°C", hl:[{y:0}]}), cap:"Inside minus outside temperature, each lap (live)" };
+    if (/pressure|kPa|hot/i.test(t) && P.some(p=>p.t.LF&&isFinite(p.t.LF.hot))) return { svg: evLine(ser(x=>x.hot), {unit:A.pressUnit||"kPa", band:[S.hotMin,S.hotMax]}), cap:`Hot pressure each lap; green band = target ${S.hotMin}–${S.hotMax}` };
+    const tw=A.tw||{}, off=tw.off||0; return { svg: evLine(ser(x=>x.mid+off), {unit:"°C", band:tw.lo!=null?[tw.lo,tw.hi]:null}), cap:`Tyre temperature each lap${off?` (garage-equivalent, +${fmt(off,0)}°C)`:""}; green band = working window` }; }
+  if (s.area==="Brakes" && A.brakeZones && A.brakeZones.length){
+    const groups=A.brakeZones.slice(0,8).map(z=>({label:"B"+z.n, bars:[{v:(z.peak||0)*100, col:z.abs>0?"var(--bad)":"var(--us)", name:"peak"}]}));
+    return { svg: evBars(groups, {unit:"%"}), cap:"Peak brake pressure in each braking zone (red: ABS or locking there)" }; }
+  if ((s.area==="Dampers" || s.area==="Track") && A.damp && Object.keys(A.damp).length){
+    const pick=/front|LF|RF/i.test(t)&&!/rear/i.test(t)?["LF","RF"]:/rear|LR|RR/i.test(t)&&!/front/i.test(t)?["LR","RR"]:C;
+    const ser=pick.filter(c=>A.damp[c]).map(c=>({name:c,col:EV_COL[c],pts:histPct(A.damp[c].hist).map((v,i)=>[(i-30)*10, v])}));
+    return { svg: evLine(ser, {unit:"%", noDots:true, vl:[{x:-40},{x:40}], xfmt:x=>x+" mm/s", xmid:0}), cap:"Shock speed: share of time at each speed; outside the dashed lines = bumps and kerbs" }; }
+  if (s.area==="Fuel" && run.ch.FuelLevel){
+    const F=run.ch.FuelLevel, pts=(A.laps||[]).filter(l=>l.full && !l.odd).map(l=>[l.lap, F[l.s]-F[Math.max(l.s,l.e-1)]]).filter(p=>p[1]>0.05);
+    if (pts.length>1){ const avg=pts.reduce((a,p)=>a+p[1],0)/pts.length; return { svg: evLine([{name:"fuel",col:"var(--accent)",pts}], {unit:"L", hl:[{y:avg}]}), cap:`Fuel used each full lap; dashed = average ${fmt(avg,2)} L` }; } }
+  return null;
+}
+function evidenceHTML(run, s, cls=""){ try { const A=run.A; if (!A) return ""; const e=evidenceFor(run, A, s); if (!e || !e.svg) return ""; return `<figure class="evid ${cls}">${e.svg}<figcaption>${e.cap}</figcaption></figure>`; } catch(err){ console.error("evidence", err); return ""; } }
 function sugCardsHTML(run, keep, empty="Nothing stands out."){
   const sel=selections(run);
   const list = run.sug.map((s,i)=>[s,i]).filter(([s])=>keep(s));
   return list.length ? list.map(([s,i])=>`<div class="sugg p${s.pr} ${sel[i]>=0?"on":"off"}">
      <label class="incl"><input type="checkbox" data-s="${i}" ${sel[i]>=0?"checked":""}> Use</label>
      <span class="tag">${s.area}</span><span class="tag">${["","low","medium","high"][s.pr]} priority</span>${s.early?`<span class="tag">early read: ${run.A?(run.A.sessLaps??run.A.rep.length):"?"} of ${minLaps(run)} laps</span>`:""}
+     ${evidenceHTML(run, s)}
      ${(()=>{ const D=driverOf(s), live=s.opts.filter(o=>!o.limit);
        return `<h3>${D?esc(D.h):s.title}</h3>${D?`<div class="muted measured">Measured: ${s.title}</div>`:""}
      <div class="opts">${live.length>1?`<p class="muted pick">Pick one, then make these changes in the garage:</p>`:`<p class="muted pick">In the garage:</p>`}${s.opts.map((o,oi)=>`<label class="opt ${o.limit?"lim":""}"><input type="radio" name="o${i}" data-s="${i}" data-o="${oi}" ${sel[i]===oi?"checked":""} ${o.limit?"disabled":""}>
