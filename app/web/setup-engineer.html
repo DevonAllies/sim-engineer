@@ -2660,12 +2660,12 @@ function graphsEnduHTML(run, A, S, g){
 }
 // ---------- windows ----------
 const TABS = [
-  ["home","Home"],["changes","Changes"],["compare","Compare stints"],["graphs","Graphs"],["gp","GP · driver coach"],["hanna","Hanna · strategy"],["endu","Endurance"],["tyres","Tyres"],["aero","Aero & ride height"],["balance","Balance"],["brakes","Brakes"],["dampers","Suspension & track"],["ffb","Force feedback"],["laps","Laps & setup"],["programme","Test programme"],["learn","Learning (dev)"],["guide","Guide"]];
+  ["home","Home"],["changes","Changes"],["compare","Compare stints"],["graphs","Graphs"],["gp","GP · driver coach"],["traces","Driver traces"],["hanna","Hanna · strategy"],["endu","Endurance"],["tyres","Tyres"],["aero","Aero & ride height"],["balance","Balance"],["brakes","Brakes"],["dampers","Suspension & track"],["ffb","Force feedback"],["laps","Laps & setup"],["programme","Test programme"],["learn","Learning (dev)"],["guide","Guide"]];
 // the session windows in groups, in the order you'd use them: what to do, how you drove, the car area by area, the race, the data
 const TAB_GROUPS = [
   ["This stint", ["home","changes","compare"]],
   ["Car",        ["aero","balance","tyres","brakes","dampers"]],
-  ["Driver",     ["gp","graphs"]],
+  ["Driver",     ["gp","traces","graphs"]],
   ["Race",       ["hanna","endu"]],
   ["Data & help",["laps","ffb","guide"]],
   ["Testing",    ["programme"]],
@@ -3855,10 +3855,10 @@ function renderNav(){
 }
 // ---------- workbook: worksheet tabs across the top (the stint's pages), Driver / Engineer view, panes ----------
 var WS_LAST="home";
-const WS_LABEL={home:"Summary",changes:"Changes",aero:"Aero & ride height",balance:"Balance",tyres:"Tyres",brakes:"Brakes",dampers:"Suspension",gp:"Driver coach",graphs:"Graphs",hanna:"Strategy",endu:"Endurance",compare:"Compare stints",laps:"Laps & setup",ffb:"Force feedback",programme:"Test programme",guide:"Guide",learn:"Learning"};
-const WS_GROUPS=[["home","changes"],["aero","balance","tyres","brakes","dampers"],["gp","graphs"],["hanna","endu"],["compare","laps","ffb","programme"],["guide","learn"]];
+const WS_LABEL={home:"Summary",changes:"Changes",aero:"Aero & ride height",balance:"Balance",tyres:"Tyres",brakes:"Brakes",dampers:"Suspension",gp:"Driver coach",traces:"Driver traces",graphs:"Graphs",hanna:"Strategy",endu:"Endurance",compare:"Compare stints",laps:"Laps & setup",ffb:"Force feedback",programme:"Test programme",guide:"Guide",learn:"Learning"};
+const WS_GROUPS=[["home","changes"],["aero","balance","tyres","brakes","dampers"],["gp","traces","graphs"],["hanna","endu"],["compare","laps","ffb","programme"],["guide","learn"]];
 // Driver view: the pages a driver needs, explanations open. Engineer view: every sheet, explanations folded.
-const WS_DRIVER=["home","changes","balance","tyres","brakes","gp","hanna","endu","guide"];
+const WS_DRIVER=["home","changes","balance","tyres","brakes","gp","traces","hanna","endu","guide"];
 const wsMode=()=>{ try { return PREFS.get("wsMode")||"engineer"; } catch(e){ return "engineer"; } };
 function renderWsTabs(){
   const el=$("#wstabs"); if (!el) return; const run=runs[current], isA=TABS.some(t=>t[0]===view);
@@ -3982,6 +3982,7 @@ function render(){
   </section>` + safe(()=>midSplitHTML(run, A),"midsplit") + safe(()=>trafficHTML(run, A),"traffic") + safe(()=>balanceWhyHTML(run, A),"balwhy") + safe(()=>pitchRollHTML(run, A),"pitchroll") + cornerBalanceHTML(run, A) + limitHTML(run, A) + arbHTML(run, A) + rotationHTML(run, A) + areaCards("balance"),
     brakes: () => inCarHTML(run, A) + brakesHTML(run, A) + areaCards("brakes"),
     loss: () => gpHTML(run, A),
+    traces: () => tracesHTML(run, A),
     gp: () => safe(()=>techHTML(run, A),"Technique scores") + gpHTML(run, A) + safe(()=>inputsHTML(run, A, S),"inputs") + safe(()=>refLapHTML(run, A),"reflap") + (()=>{ try { return teamCompareHTML(run, A); } catch(e){ console.error(e); return ""; } })(),
     hanna: () => safe(()=>strategyHTML(run, A, S),"strategy") + safe(()=>pitStopsHTML(run),"pitstops") + safe(()=>modelRangeHTML(run, "Fuel model"),"range") + safe(()=>fuelModelHTML(run, A),"fuelmodel")
       + hannaHTML(run, A) + areaCards("fuel"),
@@ -4031,6 +4032,7 @@ function render(){
   if (view==="aero" || view==="dampers"){ const ob=$("#openFull"); if (ob) ob.onclick=()=>{ current=+ob.dataset.i; LIVE.follow=false; render(); }; }
   if (view==="aero" && A.rh){ drawRH(run,A,S); try { drawRake(run,A,S); } catch(e){ console.error("rake",e); } { const rs=$("#rakeCmpSel"); if (rs) rs.onchange=()=>{ RAKE_CMP=rs.value||null; render(); }; } try { drawWinMap(run,A); } catch(e){ console.error("winmap",e); } try { wirePlat(run,A,S); } catch(e){ console.error("plat",e); } { const sel=$("#aeroCmpSel"); if (sel) sel.onchange=()=>{ AERO_CMP=sel.value; render(); }; } try { wireRHC(run,A,S); } catch(e){ console.error("rhc",e); } }
   if (view==="laps") drawTrace(run,A);
+  if (view==="traces") wireTraces(run, A);
   if (view==="dampers"){ try { drawRoll(run,A); } catch(e){ console.error("roll", e); } const R=dampRef(run), cs=Object.keys(A.damp||{}), ym=Math.ceil(Math.max(...cs.map(c=>Math.max(...histPct(A.damp[c].hist))), ...(R?cs.map(c=>R.h[c]?Math.max(...R.h[c]):0):[0]), 1)); for (const c of cs) drawHist($("#dh"+c), A.damp[c].hist, {ymax:ym, ref:R&&R.h[c]}); }
   wireSugInputs(run); wireRace(run); wireFfb(); wireTabs(); if (view==="learn") wireLearn(run);
   if (view==="tyres") wireTyreCsv(run, A);
@@ -6204,6 +6206,93 @@ function drawRH(run,A,S){
   const bands=[], AW=(PROFILES[run.carPath]||{}).aeroWin; if (AW && AW.df){ bands.push({y0:AW.df.f[0],y1:AW.df.f[1],color:css("--us")+"22"}); bands.push({y0:AW.df.r[0],y1:AW.df.r[1],color:css("--os")+"22"}); } else { if (S.frontRH) bands.push({y0:S.frontRH-S.rhTol,y1:S.frontRH+S.rhTol,color:css("--us")+"22"}); if (S.rearRH) bands.push({y0:S.rearRH-S.rhTol,y1:S.rearRH+S.rhTol,color:css("--os")+"22"}); }
   plot($("#rh"),{xr:[50,Math.ceil(A.vmax/10)*10],yr:[Math.min(lo,(S.frontRH||99)-5),Math.max(hi,(S.rearRH||0)+5)],bands,xl:"km/h",yl:"mm",h:280,
     series:[{x:xs,y:yf,color:css("--us"),dots:true},{x:xs,y:yr,color:css("--os"),dots:true}]});
+}
+// ---------- Driver traces: a MoTeC-style stack of channels against distance, lap A against lap B, one cursor through all of them ----------
+let TRC={a:null, b:null, z:null, run:null};
+const TRC_CH=[
+  {k:"delta", name:"Time gap B − A", unit:"s", h:70},
+  {k:"Speed", name:"Speed", unit:"km/h", f:v=>v*3.6, h:110},
+  {k:"Throttle", name:"Throttle", unit:"%", f:v=>v*100, h:62, lo:0, hi:100},
+  {k:"Brake", name:"Brake", unit:"%", f:v=>v*100, h:62, lo:0, hi:100},
+  {k:"SteeringWheelAngle", name:"Steering", unit:"°", f:v=>v*180/Math.PI, h:80},
+  {k:"Gear", name:"Gear", unit:"", h:52, step:true, lo:0},
+  {k:"RPM", name:"RPM", unit:"rpm", h:70},
+  {k:"LatAccel", name:"Lateral g", unit:"g", f:v=>v/9.81, h:62, sm:4},
+  {k:"LongAccel", name:"Long g", unit:"g", f:v=>v/9.81, h:62, sm:4}];
+function trcLapsOf(A){ return (A.laps||[]).filter(l=>l.full && l.valid); }
+function trcPick(run, A){
+  if (TRC.run!==run){ TRC={a:A.best?A.best.lap:null, b:null, z:null, run}; const ls=trcLapsOf(A).filter(l=>!A.best||l.lap!==A.best.lap).sort((x,y)=>x.time-y.time); TRC.b=ls.length?ls[0].lap:null; }
+  const L=trcLapsOf(A); return {a:L.find(l=>l.lap===TRC.a)||A.best, b:L.find(l=>l.lap===TRC.b)||null, L};
+}
+// one lap as arrays against distance (m); time from the sample count
+function trcSeries(run, lap){
+  const ch=run.ch, tick=run.tick||60, D=ch.LapDist, P=ch.LapDistPct, len=(parseFloat((run.info.WeekendInfo||{}).TrackLength)||0)*1000||1000;
+  const d=[], t=[], idx=[]; let last=-1;
+  for (let j=lap.s;j<lap.e;j++){ const x=D?D[j]:P[j]*len; if (x<last-50) continue; if (x<=last) continue; last=x; d.push(x); t.push((j-lap.s)/tick); idx.push(j); }
+  return {d, t, idx};
+}
+function trcAt(S, x){ let lo=0, hi=S.d.length-1; if (hi<1) return 0; if (x<=S.d[0]) return 0; if (x>=S.d[hi]) return hi; while (hi-lo>1){ const m=(lo+hi)>>1; if (S.d[m]<x) lo=m; else hi=m; } return (x-S.d[lo])<(S.d[hi]-x)?lo:hi; }
+function trcTime(S, x){ let lo=0, hi=S.d.length-1; if (x<=S.d[0]) return S.t[0]; if (x>=S.d[hi]) return S.t[hi]; while (hi-lo>1){ const m=(lo+hi)>>1; if (S.d[m]<x) lo=m; else hi=m; } const f=(x-S.d[lo])/((S.d[hi]-S.d[lo])||1); return S.t[lo]+f*(S.t[hi]-S.t[lo]); }
+function tracesHTML(run, A){
+  const {a, b, L} = trcPick(run, A); if (!a) return `<section><h2>Driver traces</h2><p class="muted">No full clean lap in this stint yet.</p></section>`;
+  const opt=(sel,none)=>(none?`<option value="">none</option>`:"")+L.slice().sort((x,y)=>x.lap-y.lap).map(l=>`<option value="${l.lap}" ${sel&&sel.lap===l.lap?"selected":""}>Lap ${l.lap} · ${fmtTime(l.time)}${A.best&&l.lap===A.best.lap?" (best)":""}</option>`).join("");
+  const cs=cornerSections(run, A);
+  return `<section><h2>Driver traces <small>every channel against distance: lap A orange, lap B blue; move the mouse along to read both laps at the same point</small></h2>
+    <div class="row" style="align-items:center;gap:10px;margin-bottom:8px">
+      <label class="muted">Lap A <select id="trcA">${opt(a,false)}</select></label>
+      <label class="muted">Lap B <select id="trcB">${opt(b,true)}</select></label>
+      <span class="chips" style="margin-left:6px"><span class="chip ${TRC.z==null?"on":""}" data-trcz="">Full lap</span>${cs.map((c,i)=>`<span class="chip ${TRC.z===i?"on":""}" data-trcz="${i}">T${i+1}</span>`).join("")}</span>
+    </div>
+    <div id="trcread" class="muted" style="font:12px ui-monospace,Consolas,monospace;min-height:18px;margin-bottom:4px">Move the mouse over the traces.</div>
+    <canvas id="trc" style="cursor:crosshair"></canvas>
+    <p class="muted" style="font-size:12px;margin:6px 0 0">How to read it: the time gap line rises where lap B loses time to lap A and falls where B gains. Look first at where it rises, then down the stack at that point: braking earlier or softer (Brake), a lower minimum speed (Speed), throttle later or with lifts (Throttle), more steering or corrections (Steering). Shaded bands are the corners, from braking to the exit.</p></section>`;
+}
+function drawTraces(run, A){
+  const cv=$("#trc"); if (!cv) return; const {a, b} = trcPick(run, A); if (!a) return;
+  const SA=trcSeries(run, a), SB=b?trcSeries(run, b):null, ch=run.ch, cs=cornerSections(run, A);
+  const len=SA.d[SA.d.length-1]||1; let x0=0, x1=len;
+  if (TRC.z!=null && cs[TRC.z]){ const c=cs[TRC.z], tl=len; const p=c.b.map(v=>v*tl); x0=Math.max(0,p[0]-150); x1=Math.min(len,p[3]+150); }
+  const chans=TRC_CH.filter(c=>c.k==="delta"?!!SB:!!ch[c.k]);
+  const dpr=window.devicePixelRatio||1, W=cv.clientWidth||900, padL=74, padR=10, gap=6, H=chans.reduce((s,c)=>s+c.h+gap,0)+20;
+  cv.width=Math.round(W*dpr); cv.height=Math.round(H*dpr); cv.style.height=H+"px";
+  const g=cv.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
+  const xS=x=>padL+(x-x0)/((x1-x0)||1)*(W-padL-padR);
+  const val=(c,S,i)=>{ const j=S.idx[i], a=ch[c.k]; let v=a[j]; if (c.sm){ let t=0,n=0; for (let q=j-c.sm;q<=j+c.sm;q++) if (q>=0&&q<a.length){ t+=a[q]; n++; } v=t/n; } return c.f?c.f(v):v; };
+  const deltaAt=i=>trcTime(SB, SA.d[i])-SA.t[i];
+  const inView=S=>{ const out=[]; for (let i=0;i<S.d.length;i++) if (S.d[i]>=x0 && S.d[i]<=x1) out.push(i); const st=Math.max(1, Math.floor(out.length/1600)); return out.filter((_,k)=>k%st===0); };
+  const iA=inView(SA), iB=SB?inView(SB):[];
+  const colA=css("--accent"), colB=css("--us"), grid=css("--grid"), ink=css("--ink"), mut=css("--muted");
+  // corners
+  g.fillStyle=css("--accent")+"14"; for (const c of cs){ const p0=c.b[0]*len, p3=c.b[3]*len; if (p3<x0||p0>x1) continue; g.fillRect(xS(Math.max(x0,p0)), 0, xS(Math.min(x1,p3))-xS(Math.max(x0,p0)), H-20); }
+  g.font="10px ui-monospace,Consolas,monospace"; g.fillStyle=mut; cs.forEach((c,i)=>{ const p=c.b[2]*len; if (p>=x0&&p<=x1){ g.textAlign="center"; g.fillText("T"+(i+1), xS(p), H-6); } });
+  const lay=[]; let y=0;
+  for (const c of chans){
+    const ys=c.k==="delta"?iA.map(deltaAt):iA.map(i=>val(c,SA,i)), yb=c.k==="delta"?[]:iB.map(i=>val(c,SB,i));
+    let lo=c.lo??Math.min(...ys,...yb), hi=c.hi??Math.max(...ys,...yb); if (c.k==="delta"){ const m=Math.max(Math.abs(lo),Math.abs(hi),0.05); lo=-m; hi=m; } if (!(hi>lo)){ hi=lo+1; }
+    const pad=c.lo!=null?0:(hi-lo)*0.08; lo-=pad; hi+=pad; const yS=v=>y+4+(1-(v-lo)/(hi-lo))*(c.h-8);
+    g.strokeStyle=grid; g.lineWidth=1; g.strokeRect(padL+.5, y+.5, W-padL-padR-1, c.h-1);
+    if (c.k==="delta" || (lo<0&&hi>0)){ g.beginPath(); g.moveTo(padL,yS(0)); g.lineTo(W-padR,yS(0)); g.setLineDash([3,3]); g.stroke(); g.setLineDash([]); }
+    g.fillStyle=ink; g.textAlign="left"; g.font="600 11px Segoe UI,system-ui,sans-serif"; g.fillText(c.name, 6, y+14);
+    g.fillStyle=mut; g.font="10px ui-monospace,Consolas,monospace"; g.fillText((Math.abs(hi)>=100?hi.toFixed(0):hi.toFixed(1))+" "+c.unit, 6, y+28); g.fillText(Math.abs(lo)>=100?lo.toFixed(0):lo.toFixed(1), 6, y+c.h-4);
+    const line=(S,idx,vals,col,w)=>{ g.beginPath(); g.strokeStyle=col; g.lineWidth=w; idx.forEach((i,k)=>{ const X=xS(S.d[i]), Y=yS(vals[k]); if (k===0) g.moveTo(X,Y); else if (c.step){ g.lineTo(X,yS(vals[k-1])); g.lineTo(X,Y); } else g.lineTo(X,Y); }); g.stroke(); };
+    if (c.k==="delta") line(SA,iA,ys,css("--warn"),1.6);
+    else { if (SB) line(SB,iB,yb,colB,1.2); line(SA,iA,ys,colA,1.5); }
+    lay.push({c, y, lo, hi}); y+=c.h+gap;
+  }
+  // cursor: one line through every channel, readout above
+  const read=$("#trcread"), snap=g.getImageData(0,0,cv.width,cv.height);
+  cv.onmousemove=e=>{ const r=cv.getBoundingClientRect(), X=e.clientX-r.left; if (X<padL||X>W-padR) return; const x=x0+(X-padL)/(W-padL-padR)*(x1-x0);
+    g.putImageData(snap,0,0); g.strokeStyle=ink; g.lineWidth=1; g.beginPath(); g.moveTo(X,0); g.lineTo(X,H-20); g.stroke();
+    const ia=trcAt(SA,x), ib=SB?trcAt(SB,x):-1;
+    read.innerHTML=`<b style="color:var(--ink)">${x.toFixed(0)} m</b> · `+lay.map(({c})=>{ if (c.k==="delta") return `gap <b style="color:var(--warn)">${(deltaAt(ia)>=0?"+":"")+deltaAt(ia).toFixed(2)} s</b>`;
+      const va=val(c,SA,ia), vb=SB?val(c,SB,ib):null, f=v=>c.k==="Gear"?v.toFixed(0):Math.abs(v)>=100?v.toFixed(0):v.toFixed(1);
+      return `${c.name.toLowerCase()} <b style="color:var(--accent)">${f(va)}</b>${vb!=null?`/<b style="color:var(--us)">${f(vb)}</b>`:""}`; }).join(" · "); };
+  cv.onmouseleave=()=>{ g.putImageData(snap,0,0); };
+}
+function wireTraces(run, A){
+  const a=$("#trcA"), b=$("#trcB"); if (a) a.onchange=()=>{ TRC.a=+a.value; rerender(); }; if (b) b.onchange=()=>{ TRC.b=b.value===""?null:+b.value; rerender(); };
+  document.querySelectorAll("[data-trcz]").forEach(c=>c.onclick=()=>{ TRC.z=c.dataset.trcz===""?null:+c.dataset.trcz; rerender(); });
+  try { drawTraces(run, A); } catch(e){ console.error("traces", e); }
 }
 function drawTrace(run,A){
   const ch=run.ch,L=A.best, x=[],v=[],t=[],b=[];
