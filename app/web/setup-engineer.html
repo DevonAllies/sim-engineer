@@ -171,6 +171,18 @@ html.wb .side .tab:hover{background:var(--chip)}
 html.wb .side .tab.on{background:color-mix(in srgb,var(--accent) 18%,transparent);border-color:color-mix(in srgb,var(--accent) 55%,transparent);color:var(--ink)}
 html.wb .navh{font-size:10px;color:#6f7786;margin:10px 6px 3px}
 html.wb .navnote{font-size:11px;margin:4px 8px}
+/* driver traces: RST / MoTeC layout, plots left, channel values and track map right */
+.trcwrap{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:10px;align-items:start}
+.trcmain{background:#101216;border:1px solid var(--line);border-radius:3px;padding:4px}
+.trcside{background:#101216;border:1px solid var(--line);border-radius:3px;padding:8px;position:sticky;top:44px}
+.trcdist{font:600 13px var(--mono,Consolas,monospace);color:var(--ink);margin-bottom:6px}
+.trctab{width:100%;border-collapse:collapse;font:12px var(--mono,Consolas,monospace)}
+.trctab td{padding:2px 3px;border-bottom:1px solid #1c2027;white-space:nowrap}
+.trctab td:first-child{color:var(--muted)} .trctab td.a{color:var(--accent);text-align:right} .trctab td.b{color:var(--us);text-align:right} .trctab td.d{text-align:right;color:var(--muted)}
+.trctab tr.h td{color:var(--muted);font-size:10px;text-transform:uppercase;border-bottom:1px solid var(--line)}
+#trcmap{width:100%;height:210px;margin-top:10px;cursor:pointer;display:block}
+.trchint{font-size:11px;color:var(--muted);margin-top:4px}
+@media (max-width:1100px){ .trcwrap{grid-template-columns:1fr} .trcside{position:static} }
 /* worksheet tabs */
 #wstabs{display:flex;align-items:flex-end;gap:10px;justify-content:space-between;border-bottom:2px solid var(--accent);margin-bottom:10px;position:sticky;top:0;z-index:5;background:var(--bg);padding-top:4px}
 #wstabs.hidden{display:none}
@@ -6237,15 +6249,16 @@ function tracesHTML(run, A){
   const {a, b, L} = trcPick(run, A); if (!a) return `<section><h2>Driver traces</h2><p class="muted">No full clean lap in this stint yet.</p></section>`;
   const opt=(sel,none)=>(none?`<option value="">none</option>`:"")+L.slice().sort((x,y)=>x.lap-y.lap).map(l=>`<option value="${l.lap}" ${sel&&sel.lap===l.lap?"selected":""}>Lap ${l.lap} · ${fmtTime(l.time)}${A.best&&l.lap===A.best.lap?" (best)":""}</option>`).join("");
   const cs=cornerSections(run, A);
-  return `<section><h2>Driver traces <small>every channel against distance: lap A orange, lap B blue; move the mouse along to read both laps at the same point</small></h2>
+  return `<section><h2>Driver traces <small>every channel against distance: lap A orange, lap B blue; move the mouse along to read both laps at the same point in the table on the right</small></h2>
     <div class="row" style="align-items:center;gap:10px;margin-bottom:8px">
       <label class="muted">Lap A <select id="trcA">${opt(a,false)}</select></label>
       <label class="muted">Lap B <select id="trcB">${opt(b,true)}</select></label>
       <span class="seg" title="Zoom: mouse wheel over the traces, or drag across a stretch to zoom into it; double-click for the whole lap"><button class="segb" data-trck="out" title="Zoom out">−</button><button class="segb" data-trck="in" title="Zoom in">+</button><button class="segb" data-trck="left" title="Move left">◀</button><button class="segb" data-trck="right" title="Move right">▶</button></span>
       <span class="chips" style="margin-left:6px"><span class="chip ${TRC.z==null&&TRC.x0==null?"on":""}" data-trcz="">Full lap</span>${cs.map((c,i)=>`<span class="chip ${TRC.z===i&&TRC.x0==null?"on":""}" data-trcz="${i}">T${i+1}</span>`).join("")}</span>
     </div>
-    <div id="trcread" class="muted" style="font:12px ui-monospace,Consolas,monospace;min-height:18px;margin-bottom:4px">Move the mouse over the traces.</div>
-    <canvas id="trc" style="cursor:crosshair"></canvas>
+    <div class="trcwrap"><div class="trcmain"><canvas id="trc" style="cursor:crosshair"></canvas></div>
+      <aside class="trcside"><div class="trcdist" id="trcdist">Move the mouse over the traces</div><table class="trctab" id="trctab"></table>
+        <canvas id="trcmap" title="Click the map to zoom the traces to that part of the lap"></canvas><div class="trchint">Click the map to zoom there · the bright stretch is what the traces show</div></aside></div>
     <p class="muted" style="font-size:12px;margin:6px 0 0">How to read it: the time gap line rises where lap B loses time to lap A and falls where B gains. Look first at where it rises, then down the stack at that point: braking earlier or softer (Brake), a lower minimum speed (Speed), throttle later or with lifts (Throttle), more steering or corrections (Steering). Shaded bands are the corners, from braking to the exit. Zoom with the mouse wheel or by dragging across a stretch; double-click to see the whole lap again.</p></section>`;
 }
 function drawTraces(run, A){
@@ -6286,14 +6299,18 @@ function drawTraces(run, A){
     lay.push({c, y, lo, hi}); y+=c.h+gap;
   }
   // cursor: one line through every channel, readout above
-  const read=$("#trcread"), snap=g.getImageData(0,0,cv.width,cv.height);
+  const snap=g.getImageData(0,0,cv.width,cv.height), map=trcMap(run, A, x0, x1, len);
+  const fmtV=(c,v)=>c.k==="Gear"?v.toFixed(0):Math.abs(v)>=100?v.toFixed(0):v.toFixed(1);
+  const fillTab=(x,ia,ib)=>{ $("#trcdist").innerHTML=x==null?"Move the mouse over the traces":`${x.toFixed(0)} m${SB?` · gap <span style="color:var(--warn)">${(deltaAt(ia)>=0?"+":"")+deltaAt(ia).toFixed(3)} s</span>`:""}`;
+    $("#trctab").innerHTML=`<tr class="h"><td>Channel</td><td class="a">Lap ${a.lap}</td>${SB?`<td class="b">Lap ${b.lap}</td><td class="d">B−A</td>`:""}</tr>`+lay.filter(({c})=>c.k!=="delta").map(({c})=>{ if (x==null) return `<tr><td>${c.name}</td><td class="a">–</td>${SB?'<td class="b">–</td><td class="d"></td>':""}</tr>`;
+      const va=val(c,SA,ia), vb=SB?val(c,SB,ib):null; return `<tr><td>${c.name} <span style="font-size:10px">${c.unit}</span></td><td class="a">${fmtV(c,va)}</td>${SB?`<td class="b">${fmtV(c,vb)}</td><td class="d">${(vb-va>=0?"+":"")+fmtV(c,vb-va)}</td>`:""}</tr>`; }).join(""); };
+  fillTab(null);
   cv.onmousemove=e=>{ const r=cv.getBoundingClientRect(), X=e.clientX-r.left; if (X<padL||X>W-padR) return; const x=x0+(X-padL)/(W-padL-padR)*(x1-x0);
     g.putImageData(snap,0,0); g.strokeStyle=ink; g.lineWidth=1; g.beginPath(); g.moveTo(X,0); g.lineTo(X,H-20); g.stroke();
-    const ia=trcAt(SA,x), ib=SB?trcAt(SB,x):-1;
-    read.innerHTML=`<b style="color:var(--ink)">${x.toFixed(0)} m</b> · `+lay.map(({c})=>{ if (c.k==="delta") return `gap <b style="color:var(--warn)">${(deltaAt(ia)>=0?"+":"")+deltaAt(ia).toFixed(2)} s</b>`;
-      const va=val(c,SA,ia), vb=SB?val(c,SB,ib):null, f=v=>c.k==="Gear"?v.toFixed(0):Math.abs(v)>=100?v.toFixed(0):v.toFixed(1);
-      return `${c.name.toLowerCase()} <b style="color:var(--accent)">${f(va)}</b>${vb!=null?`/<b style="color:var(--us)">${f(vb)}</b>`:""}`; }).join(" · "); };
-  cv.onmouseleave=()=>{ g.putImageData(snap,0,0); TRC.drag=null; };
+    const ia=trcAt(SA,x), ib=SB?trcAt(SB,x):-1; fillTab(x,ia,ib); if (map) map.dot(x);
+  };
+  cv.onmouseleave=()=>{ g.putImageData(snap,0,0); TRC.drag=null; if (map) map.dot(null); };
+  if (map) map.cv.onclick=e=>{ const d=map.at(e); if (d!=null){ const sp=Math.min(len, Math.max(300,(x1-x0)<len-1?x1-x0:400)); trcZoomTo(d-sp/2, d+sp/2, run, A); } };
   const xAt=e=>{ const r=cv.getBoundingClientRect(); const X=Math.max(padL,Math.min(W-padR,e.clientX-r.left)); return {X, x:x0+(X-padL)/(W-padL-padR)*(x1-x0)}; };
   const move=cv.onmousemove; cv.onmousemove=e=>{ move(e); if (TRC.drag){ const p=xAt(e); g.fillStyle=css("--us")+"33"; g.fillRect(Math.min(TRC.drag.X,p.X),0,Math.abs(p.X-TRC.drag.X),H-20); } };
   cv.onmousedown=e=>{ if (e.button!==0) return; e.preventDefault(); TRC.drag=xAt(e); };
@@ -6302,6 +6319,25 @@ function drawTraces(run, A){
   cv.onwheel=e=>{ e.preventDefault(); const p=xAt(e), span=x1-x0;
     if (e.shiftKey || Math.abs(e.deltaX)>Math.abs(e.deltaY)){ const dx=(e.deltaX||e.deltaY)/400*span; trcZoomTo(x0+dx, x1+dx, run, A); return; }
     const k=e.deltaY<0?0.8:1.25, n0=p.x-(p.x-x0)*k, n1=p.x+(x1-p.x)*k; trcZoomTo(n0, n1, run, A); };
+}
+// track map beside the traces: the lap's shape, the stretch the traces show in the lap-A colour, and a dot at the cursor
+function trcMap(run, A, x0, x1, len){
+  const cv=$("#trcmap"), M=trackPath(run, A); if (!cv || !M) { if (cv) cv.style.display="none"; return null; }
+  const P=M.pts, d=P.map(p=>lapDist(run,p[2])), dpr=window.devicePixelRatio||1, W=cv.clientWidth||230, H=cv.clientHeight||210;
+  cv.width=Math.round(W*dpr); cv.height=Math.round(H*dpr); const g=cv.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0);
+  let ax=1e18,bx=-1e18,ay=1e18,by=-1e18; for (const [x,y] of P){ ax=Math.min(ax,x); bx=Math.max(bx,x); ay=Math.min(ay,y); by=Math.max(by,y); }
+  const pad=10, sc=Math.min((W-2*pad)/((bx-ax)||1),(H-2*pad)/((by-ay)||1)), ox=(W-(bx-ax)*sc)/2, oy=(H-(by-ay)*sc)/2, T=p=>[ox+(p[0]-ax)*sc, H-oy-(p[1]-ay)*sc];
+  const path=(from,to,col,w)=>{ g.beginPath(); g.strokeStyle=col; g.lineWidth=w; g.lineJoin="round"; let f=true; for (let i=0;i<P.length;i+=2){ if (d[i]<from||d[i]>to) { f=true; continue; } const [X,Y]=T(P[i]); if (f){ g.moveTo(X,Y); f=false; } else g.lineTo(X,Y); } g.stroke(); };
+  path(-1, 1e9, "#3a404c", 4); if (x1-x0 < len-1) path(x0, x1, css("--accent"), 4);
+  // start/finish and corner numbers
+  const [sx,sy]=T(P[0]); g.fillStyle="#fff"; g.fillRect(sx-1,sy-6,2,12);
+  g.font="10px ui-monospace,Consolas,monospace"; g.fillStyle=css("--muted"); g.textAlign="center"; const cx=W/2, cy=H/2;
+  for (const k of M.labels){ const [X,Y]=T(P[k.i]), r=Math.hypot(X-cx,Y-cy)||1; g.fillText("T"+k.n, X+(X-cx)/r*11, Y+(Y-cy)/r*11+3); }
+  const base=g.getImageData(0,0,cv.width,cv.height);
+  const idx=x=>{ let lo=0, hi=d.length-1; while (hi-lo>1){ const m=(lo+hi)>>1; if (d[m]<x) lo=m; else hi=m; } return hi; };
+  return { cv,
+    dot(x){ g.putImageData(base,0,0); if (x==null) return; const [X,Y]=T(P[idx(x)]); g.beginPath(); g.arc(X,Y,5,0,7); g.fillStyle="#fff"; g.fill(); g.lineWidth=2; g.strokeStyle=css("--accent"); g.stroke(); },
+    at(e){ const r=cv.getBoundingClientRect(), mx=e.clientX-r.left, my=e.clientY-r.top; let best=-1, bd=1e9; for (let i=0;i<P.length;i+=2){ const [X,Y]=T(P[i]), q=(X-mx)**2+(Y-my)**2; if (q<bd){ bd=q; best=i; } } return bd<400?d[best]:null; } };
 }
 function trcZoomTo(a, b, run, A){ const len=TRC.len||1; let span=Math.min(len, Math.max(20, b-a)); if (a<0){ a=0; } if (a+span>len) a=len-span; b=a+span;
   if (b-a>=len-1){ TRC.x0=TRC.x1=null; } else { TRC.x0=a; TRC.x1=b; } TRC.z=null; trcRedraw(run, A); }
