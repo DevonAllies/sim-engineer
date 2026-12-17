@@ -184,6 +184,8 @@ html.wb .navnote{font-size:11px;margin:4px 8px}
 #trcmap{width:100%;height:210px;margin-top:10px;cursor:pointer;display:block}
 .trchint{font-size:11px;color:var(--muted);margin-top:4px}
 @media (max-width:1100px){ .trcwrap{grid-template-columns:1fr} .trcside{position:static} }
+.finder{display:flex;flex-direction:column;gap:4px}.fgrp{display:flex;flex-wrap:wrap;align-items:center;gap:4px}.fgrp>.muted{width:96px;font-size:11px;text-transform:uppercase}
+.fdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--bad);margin-right:5px;vertical-align:middle}
 /* worksheet tabs */
 #wstabs{display:flex;align-items:flex-end;gap:10px;justify-content:space-between;border-bottom:2px solid var(--accent);margin-bottom:10px;position:sticky;top:0;z-index:5;background:var(--bg);padding-top:4px}
 #wstabs.hidden{display:none}
@@ -4036,7 +4038,7 @@ function render(){
       + safe(()=>racePressureHTML(run, A, S),"racepress") + safe(()=>nightPlanHTML(run, A, S),"night") + safe(()=>raceTempsHTML(run, A, S),"racetemps") + safe(()=>wearModelHTML(run, A, S),"wear")
       + safe(()=>liftPlanHTML(run, A),"liftplan") + safe(()=>enduranceTestHTML(run, A, S),"endutest") + safe(()=>teamEnduHTML(run, A),"teamendu"),
     ffb: () => ffbHTML(run, A) + safe(()=>inputsHTML(run, A, S),"inputs"),
-    guide: () => guideHTML(run),
+    guide: () => { setTimeout(()=>{ try { wireFinder(run); } catch(e){} }, 0); return guideHTML(run); },
     programme: () => safe(()=>{ PROG_RUN=progRun(run); return (PROG_RUN!==run?`<p class="muted" style="margin:0 0 8px;font-size:13px">Showing the car you're live in: <b>${esc(PROG_RUN.carName)}</b> at <b>${esc(((PROG_RUN.info.WeekendInfo||{}).TrackDisplayName)||"")}</b>, from its garage setup.</p>`:"") + testProgHTML(PROG_RUN); },"testProg"),
     learn: () => learnHTML(run) + safe(()=>setupModelHTML(run),"setupModel") + safe(()=>testNextHTML(run, A),"testNext"),
     dampers: () => (()=>{ try { return rollHTML(run, A); } catch(e){ console.error("roll", e); return ""; } })() + (Object.keys(A.damp||{}).length?`<section><h2>Dampers <small>shock speed histograms, all laps used · right = compression (bump), left = extension (rebound)</small></h2>
@@ -6878,6 +6880,97 @@ const QUICK = [
   ["Aero","Getting more downforce","ride height as low as possible without grounding or stalling the floor; use rake for downforce, then trim the balance with the wing. (Note: the cheat sheet says more rake moves the balance backwards, but the iRacing manuals for these cars show the opposite: raising the rear moves it forward, so the app follows the manuals.)"],
   ["Speed","Low top speed","less wing, longer gearing"],
 ];
+// ---------- "What's the car doing?": pick a symptom, get the fixes for this car, checked against the stint ----------
+const FIND_LEVERS = {
+  bias:/bias|brake.?balance/, brakeP:/brake.?pressure|master.?cyl|brakepedal|pedal.?ratio/, abs:/abs/, tc:/traction|tcsetting|\btc\b/,
+  diff:/diff|preload|clutch|friction|ramp/, arb:/anti.?roll|arb|sway|roll.?bar/, spring:/spring|torsion|heave|third/, damp:/damp|bump|rebound|compression|lsc|hsc|lsr|hsr/,
+  stop:/bump.?stop|bump.?rubber|packer|gap/, rh:/ride.?height|rideheight|pushrod|spring.?perch|perch/, camber:/camber/, toe:/toe/, press:/pressure/,
+  rwing:/wing|rear.?wing|wing.?angle|gurney/, fwing:/front.?wing|flap|dive.?plane|splitter/, gear:/gear|ratio/, duct:/duct/ };
+function carLevers(run){ const t=JSON.stringify((run.info||{}).CarSetup||{}).toLowerCase().replace(/[^a-z0-9]+/g," "); const o={}; for (const [k,re] of Object.entries(FIND_LEVERS)) o[k]=re.test(t); return o; }
+const balMeas = (p, lbl) => A => p(A) && p(A).n>=150 ? {v:p(A).med, txt:`${lbl} ${(p(A).med>=0?"+":"")+p(A).med.toFixed(2)}° (pushes above ${US_PUSH.toFixed(2)}°, loose below ${US_LOOSE.toFixed(2)}°)`} : null;
+const SYMPTOMS = [
+ {id:"entry_us", g:"Corner entry", n:"Pushes on turn-in", m:balMeas(A=>A.entry,"Entry balance"), yes:x=>x.v>US_PUSH, sm:/entry understeer/i, fix:[
+   ["bias","Brake bias one or two clicks rearward, if it pushes while you're still on the brakes"],
+   ["diff","Less diff coast locking or preload, so the rear can rotate off the throttle"],
+   ["arb","Softer front anti-roll bar, or a stiffer rear one"],
+   ["damp","Softer front low-speed compression, or stiffer rear low-speed rebound, so the front loads up sooner"],
+   ["toe","A little more front toe-out for a sharper first bite"],
+   ["rh","In fast corners only: more rake (front down or rear up) or more front aero"]]},
+ {id:"entry_os", g:"Corner entry", n:"Loose on the brakes / turn-in", m:A=>{ const b=balMeas(A=>A.entry,"Entry balance")(A); return b?{...b, txt:b.txt+` · ${fmt(A.osEntry||0,1)} entry slides a lap`, os:A.osEntry}:null; }, yes:x=>x.v<US_LOOSE||(x.os||0)>=1, sm:/steps out on entry|entry oversteer|with entry oversteer|lift.?off/i, fix:[
+   ["bias","Brake bias one or two clicks forward"],
+   ["diff","More diff coast locking or preload, so the rear stays in line off the throttle"],
+   ["arb","Softer rear anti-roll bar, or a stiffer front one"],
+   ["damp","Stiffer front low-speed compression, or softer rear low-speed rebound"],
+   ["toe","More rear toe-in (or less front toe-out)"],
+   ["rwing","In fast corners only: more rear wing or less rake"]]},
+ {id:"mid_us_slow", g:"Mid-corner", n:"Pushes mid-corner, slow corners", m:balMeas(A=>A.mechMid,"Slow/medium mid-corner"), yes:x=>x.v>US_PUSH, sm:/understeer in slow|bump rubbers in the corners/i, fix:[
+   ["arb","Softer front anti-roll bar, or a stiffer rear one"],
+   ["spring","Softer front springs (mechanical grip at the front)"],
+   ["camber","More front negative camber if the fronts run hot on the outside edge"],
+   ["toe","A little more front toe-out"],
+   ["press","Check the front hot pressure is in the window rather than lowering it to fix the balance"]]},
+ {id:"mid_us_fast", g:"Mid-corner", n:"Pushes in fast corners", m:balMeas(A=>A.highSpeed,"Fast corners"), yes:x=>x.v>US_PUSH, sm:/understeer in fast corners|more understeer in fast/i, fix:[
+   ["rh","More rake: lower the front or raise the rear a little (watch the floor at speed)"],
+   ["fwing","More front aero (flap, dive planes) if the car has it"],
+   ["rwing","Less rear wing"],
+   ["stop","Check the front isn't sitting on its bump stops or the splitter on the ground; if so, lift the front instead"]]},
+ {id:"mid_os_fast", g:"Mid-corner", n:"Loose in fast corners", m:balMeas(A=>A.highSpeed,"Fast corners"), yes:x=>x.v<US_LOOSE, sm:/looser in fast/i, fix:[
+   ["rwing","More rear wing"], ["rh","Less rake: raise the front or lower the rear a little"], ["fwing","Less front aero"], ["arb","Softer rear anti-roll bar for more rear grip"]]},
+ {id:"mid_os_slow", g:"Mid-corner", n:"Loose mid-corner, slow corners", m:balMeas(A=>A.mechMid,"Slow/medium mid-corner"), yes:x=>x.v<US_LOOSE, sm:/mid-corner is loose/i, fix:[
+   ["arb","Softer rear anti-roll bar, or a stiffer front one"], ["spring","Softer rear springs"], ["toe","More rear toe-in"], ["camber","Check rear camber against the rear tyre temperatures"]]},
+ {id:"exit_us", g:"Corner exit", n:"Pushes on the throttle", m:balMeas(A=>A.exit,"Exit balance"), yes:x=>x.v>US_PUSH, sm:/exit understeer/i, fix:[
+   ["diff","Less diff power locking (the locked rear pushes the car straight)"],
+   ["arb","Softer front anti-roll bar, or a stiffer rear one"],
+   ["damp","Softer rear low-speed compression, or less front low-speed rebound, so the front stays loaded as you squeeze the throttle"],
+   ["rh","Fast exits only: more rake or less rear wing"]]},
+ {id:"exit_os", g:"Corner exit", n:"Loose or wheelspin on the throttle", m:A=>{ const b=balMeas(A=>A.exit,"Exit balance")(A); return {v:b?b.v:0, os:A.osExit||0, sp:A.spin||0, txt:(b?b.txt+" · ":"")+`${fmt(A.osExit||0,1)} exit slides a lap · rear wheelspin on ${fmt((A.spin||0)*100,0)}% of hard throttle`}; }, yes:x=>x.v<US_LOOSE||x.os>=1||x.sp>0.08, sm:/oversteer \/ wheelspin|wheelspin on throttle/i, fix:[
+   ["tc","One step more traction control"],
+   ["diff","Diff power locking: more if the inside rear spins up, less if the car snaps sideways"],
+   ["arb","Softer rear anti-roll bar"], ["spring","Softer rear springs"], ["toe","More rear toe-in"], ["rwing","Fast exits only: more rear wing"]]},
+ {id:"top", g:"Straights", n:"Slow on the straights", m:A=>A.vmax?{txt:`Top speed ${fmt(A.vmax,0)} km/h`}:null, yes:()=>false, sm:/top speed/i, fix:[
+   ["rwing","Less rear wing (and the matching front trim to keep the balance)"], ["rh","Lower ride height at speed and less rake, both cut drag"],
+   ["toe","Less toe front and rear (toe scrubs speed)"], ["press","Hot pressures at the top of the window roll more freely"], ["gear","Check top gear isn't hitting the limiter before the braking point"]]},
+ {id:"accel", g:"Straights", n:"Slow off slow corners", m:A=>({txt:`Rear wheelspin on ${fmt((A.spin||0)*100,0)}% of hard throttle`, sp:A.spin||0}), yes:x=>x.sp>0.08, sm:/wheelspin|traction control/i, fix:[
+   ["tc","More traction control if the rears spin"], ["diff","More diff power locking if the inside rear spins"], ["arb","Softer rear anti-roll bar"], ["camber","Rear camber a little closer to zero for a bigger contact patch under power"], ["gear","Shorter first gears if the engine bogs below its power band"]]},
+ {id:"nervous", g:"Straights", n:"Twitchy steering / nervous at speed", m:()=>null, yes:()=>false, sm:/^$/, fix:[
+   ["toe","Less front toe-out and more rear toe-in"], ["rh","Less rake if it's nervous at high speed"], ["rwing","A touch more rear wing"]]},
+ {bySug:true, id:"lock", g:"Brakes", n:"Locking the tyres", m:A=>A.lockF!=null?{txt:`Front locking ${fmt((A.lockF||0)*100,0)}% · rear ${fmt((A.lockR||0)*100,0)}% of braking`, f:A.lockF||0, r:A.lockR||0}:null, yes:x=>x.f>0.08||x.r>0.04, sm:/lock|abs busy/i, fix:[
+   ["bias","Brake bias away from the end that locks"], ["abs","One step more ABS, if the car has it"], ["brakeP","Less brake pressure if all four lock"], ["press","Check the hot pressures: an overinflated tyre locks sooner"]]},
+ {bySug:true, id:"brake_unstable", g:"Brakes", n:"Unstable under braking", m:()=>null, yes:()=>false, sm:/rear tyres lock|splitter nearly|gets away/i, fix:[
+   ["bias","Brake bias forward"], ["diff","More diff coast locking"], ["spring","Stiffer front springs or less bump-stop gap so the nose dives less"], ["rwing","More rear wing"]]},
+ {bySug:true, id:"hot", g:"Tyres", n:"Tyres overheating", m:()=>null, yes:()=>false, sm:/above the working window|hot pressure outside/i, fix:[
+   ["press","Get the hot pressures into the window first (higher if they run low and the tyre squirms, lower if they're high)"],
+   ["toe","Less toe"], ["camber","Camber so the inside runs only 5–10°C hotter than the outside"], ["duct","Open the brake ducts if the brake heat soaks into the rims"], ["arb","If one end overheats, move grip there: it's sliding"]]},
+ {bySug:true, id:"cold", g:"Tyres", n:"Tyres too cold", m:()=>null, yes:()=>false, sm:/below the working window/i, fix:[
+   ["press","Lower starting pressures only as far as the hot-pressure window allows"], ["camber","More negative camber, within the inside-edge limit"], ["toe","A little more toe"], ["duct","Close the brake ducts a step"]]},
+ {bySug:true, id:"scrape", g:"Other", n:"Scraping / bottoming", m:()=>null, yes:()=>false, sm:/floor hits|splitter nearly|bump rubbers|bump hits/i, fix:[
+   ["rh","More ride height at the end that touches"], ["spring","Stiffer springs (or heave/third spring) to hold the platform"], ["stop","Less bump-stop gap so the stops catch it earlier"], ["damp","Stiffer high-speed compression if it only touches over bumps"]]},
+ {id:"kerbs", g:"Other", n:"Unsettled over kerbs", m:A=>({txt:`${fmt(A.osKerb||0,1)} slides a lap right after a kerb`, k:A.osKerb||0}), yes:x=>x.k>=0.5, sm:/kerb/i, fix:[
+   ["damp","Softer high-speed compression and rebound"], ["rh","A little more ride height"], ["arb","Softer anti-roll bars"]]},
+ {id:"fuel", g:"Other", n:"Using too much fuel", m:A=>Number.isFinite(A.fuelPerLap)?{txt:`${fmt(A.fuelPerLap,2)} L a lap`}:null, yes:()=>false, sm:/(?!)/, fix:[
+   ["rwing","Less wing (less drag)"], ["toe","Less toe"], ["press","Hot pressures at the top of the window"], ["gear","Lift and coast in the cheapest places: see the Endurance tab"]]},
+ {bySug:true, id:"wear", g:"Other", n:"Wearing the tyres out", m:()=>null, yes:()=>false, sm:/wear/i, fix:[
+   ["camber","Camber closer to zero on the tyre wearing its inside edge"], ["toe","Less toe"], ["press","Pressures in the window"], ["arb","Balance the car so the worn end isn't sliding"]]},
+];
+let FINDER_SYM=null;
+function finderState(run){ const A=run.A||{}; return SYMPTOMS.map(s=>{ let m=null; try { m=s.m(A); } catch(e){} const sug=(run.sug||[]).filter(x=>s.sm.test(x.area+" "+x.title)); return {s, m, yes:!!(m && s.yes(m)) || (!!s.bySug && sug.some(x=>x.pr>=2)), sug}; }); }
+function finderPanel(run, id){
+  const st=finderState(run), x=st.find(z=>z.s.id===id)||st[0], L=carLevers(run), clean=(run.A&&run.A.rep||[]).length;
+  const meas = x.m ? `<p style="margin:4px 0"><b>Your stint:</b> ${x.m.txt}${x.yes?` <span class="tag" style="background:var(--bad);color:#000">the data shows this</span>`:` <span class="tag">not showing in the data</span>`}</p>` : `<p class="muted" style="margin:4px 0">The app can't measure this one from telemetry; go by feel.</p>`;
+  const sug = x.sug.length ? `<p style="margin:8px 0 2px"><b>The app already suggests</b> (from this stint's data, on the Changes tab):</p><ul style="margin:0 0 0 18px">${x.sug.map(s=>`<li>${s.title}${s.opts&&s.opts[0]?` → <span class="muted">${esc(s.opts[0].label)}</span>`:""}</li>`).join("")}</ul>` : "";
+  const fixes = x.s.fix.map(([k,t],i)=>{ const has=L[k]!==false; return `<li style="${has?"":"opacity:.45"}">${t}${has?"":" <span class='tag'>not adjustable on this car</span>"}</li>`; }).join("");
+  return `<div class="sugg p2" style="margin-top:8px"><h3 style="margin:0 0 4px">${x.s.n} <small class="muted" style="font-weight:400">${x.s.g}</small></h3>${meas}${sug}
+    <p style="margin:8px 0 2px"><b>What to try, in order</b> (one change at a time, then a few laps):</p><ol style="margin:0 0 0 20px">${fixes}</ol>
+    ${clean<3?`<p class="muted" style="font-size:12px;margin:6px 0 0">Only ${clean} clean lap${clean===1?"":"s"} in this stint, so the measured part is an early read.</p>`:""}</div>`;
+}
+function finderHTML(run){
+  const st=finderState(run); if (!FINDER_SYM || !st.some(z=>z.s.id===FINDER_SYM)) FINDER_SYM=(st.find(z=>z.yes)||st[0]).s.id;
+  const groups=[...new Set(SYMPTOMS.map(s=>s.g))];
+  return `<h3 style="margin:16px 0 6px">What's the car doing? <small class="muted" style="font-weight:400">pick a symptom; a red dot means this stint's data shows it</small></h3>
+   <div class="finder">${groups.map(g=>`<div class="fgrp"><span class="muted">${g}</span>${st.filter(z=>z.s.g===g).map(z=>`<span class="chip ${z.s.id===FINDER_SYM?"on":""}" data-sym="${z.s.id}">${z.yes?'<span class="fdot"></span>':""}${z.s.n}</span>`).join("")}</div>`).join("")}</div>
+   <div id="symout">${finderPanel(run, FINDER_SYM)}</div>`;
+}
+function wireFinder(run){ document.querySelectorAll("[data-sym]").forEach(c=>c.onclick=()=>{ FINDER_SYM=c.dataset.sym; document.querySelectorAll("[data-sym]").forEach(d=>d.classList.toggle("on", d===c)); $("#symout").innerHTML=finderPanel(run, FINDER_SYM); }); }
 function guideHTML(run){
   const P=PROFILES[run.carPath]||{};
   const carNotes=[];
@@ -6890,6 +6983,7 @@ function guideHTML(run){
   return `<section><h2>Guide <small>what each setting does, in plain words (from the iRacing car manuals)</small></h2>
    ${carNotes.length?`<div class="sugg p1"><span class="tag">${esc(P.name||run.carName)}</span><ul style="margin:6px 0 0 18px">${carNotes.map(n=>`<li>${n}</li>`).join("")}</ul></div>`:""}
    <p class="muted" style="font-size:12px">Golden rule from every manual: change one thing at a time, then drive a few laps before deciding.</p>
+   ${(()=>{ try { return finderHTML(run); } catch(e){ console.error("finder", e); return ""; } })()}
    <h3 style="margin:16px 0 6px">Quick fixes <small class="muted" style="font-weight:400">problem → what to try, in order (based on Chris Haye's setup cheat sheet; see also Coach Dave Academy and SimRacingCockpit's iRacing setup guides)</small></h3>
    <div class="tablewrap"><table><tr><th style="width:18%">Where</th><th style="width:22%">Problem</th><th>Try</th></tr>
      ${QUICK.map(([w,p,t])=>`<tr><td>${w}</td><td><b>${p}</b></td><td>${t}</td></tr>`).join("")}</table></div>
