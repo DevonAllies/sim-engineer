@@ -241,6 +241,8 @@ html.wb .chip{border-radius:3px}
 html.wb .seg{border-radius:4px}
 html.wb .badge{color:#111}
 html.wb #sessbar{display:none!important}
+html.wb .side{scrollbar-width:none}
+html.wb .side::-webkit-scrollbar{display:none}
 html.wb .side .tab.stint{align-items:flex-start;text-align:left;padding:6px 8px}
 html.wb .side .tab.stint span{display:flex;flex-direction:column;gap:1px;min-width:0}
 html.wb .side .tab.stint small{color:var(--muted);font-size:11.5px;white-space:normal}
@@ -3833,7 +3835,8 @@ let LIVE_OK=false, APP_OK=false, APPVER="";
 // and above the end of the page at the bottom, so its last tab (Dev) is always reachable by scrolling the list
 function fitSide(){ const s=document.querySelector(".side"), L=document.querySelector(".layout"); if (!s || !L) return;
   if (getComputedStyle(s).position!=="sticky"){ s.style.maxHeight=""; return; }
-  const r=L.getBoundingClientRect(), top=Math.max(10, r.top), bottom=Math.min(innerHeight-10, r.bottom);
+  const wb=document.documentElement.classList.contains("wb");   // workbook: the sidebar always runs to the bottom of the window, whatever the page length
+  const r=L.getBoundingClientRect(), top=Math.max(10, r.top), bottom=wb ? innerHeight-10 : Math.min(innerHeight-10, r.bottom);
   s.style.maxHeight=Math.max(160, bottom-top)+"px"; s.style.height=document.documentElement.classList.contains("wb")?s.style.maxHeight:""; }
 let fitQ=0; const fitSoon=()=>{ fitSide(); if (fitQ) return; fitQ=setTimeout(()=>{ fitQ=0; fitSide(); }, 60); };   // now, and again once the page has laid out
 addEventListener("scroll", fitSoon, {passive:true}); addEventListener("resize", fitSoon);
