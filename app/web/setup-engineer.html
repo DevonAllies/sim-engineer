@@ -2660,13 +2660,13 @@ function graphsEnduHTML(run, A, S, g){
 }
 // ---------- windows ----------
 const TABS = [
-  ["home","Home"],["changes","Changes"],["compare","Compare stints"],["graphs","Graphs"],["gp","GP · driver coach"],["hanna","Hanna · strategy"],["tyres","Tyres"],["aero","Aero & ride height"],["balance","Balance"],["brakes","Brakes"],["dampers","Suspension & track"],["ffb","Force feedback"],["laps","Laps & setup"],["programme","Test programme"],["learn","Learning (dev)"],["guide","Guide"]];
+  ["home","Home"],["changes","Changes"],["compare","Compare stints"],["graphs","Graphs"],["gp","GP · driver coach"],["hanna","Hanna · strategy"],["endu","Endurance"],["tyres","Tyres"],["aero","Aero & ride height"],["balance","Balance"],["brakes","Brakes"],["dampers","Suspension & track"],["ffb","Force feedback"],["laps","Laps & setup"],["programme","Test programme"],["learn","Learning (dev)"],["guide","Guide"]];
 // the session windows in groups, in the order you'd use them: what to do, how you drove, the car area by area, the race, the data
 const TAB_GROUPS = [
   ["This stint", ["home","changes","compare"]],
   ["Car",        ["aero","balance","tyres","brakes","dampers"]],
   ["Driver",     ["gp","graphs"]],
-  ["Race",       ["hanna"]],
+  ["Race",       ["hanna","endu"]],
   ["Data & help",["laps","ffb","guide"]],
   ["Testing",    ["programme"]],
   ["Dev",        ["learn"]]];   // what the models learned, in detail: for the developer and the keen
@@ -3855,10 +3855,10 @@ function renderNav(){
 }
 // ---------- workbook: worksheet tabs across the top (the stint's pages), Driver / Engineer view, panes ----------
 var WS_LAST="home";
-const WS_LABEL={home:"Summary",changes:"Changes",aero:"Aero & ride height",balance:"Balance",tyres:"Tyres",brakes:"Brakes",dampers:"Suspension",gp:"Driver coach",graphs:"Graphs",hanna:"Strategy",compare:"Compare stints",laps:"Laps & setup",ffb:"Force feedback",programme:"Test programme",guide:"Guide",learn:"Learning"};
-const WS_GROUPS=[["home","changes"],["aero","balance","tyres","brakes","dampers"],["gp","graphs"],["hanna"],["compare","laps","ffb","programme"],["guide","learn"]];
+const WS_LABEL={home:"Summary",changes:"Changes",aero:"Aero & ride height",balance:"Balance",tyres:"Tyres",brakes:"Brakes",dampers:"Suspension",gp:"Driver coach",graphs:"Graphs",hanna:"Strategy",endu:"Endurance",compare:"Compare stints",laps:"Laps & setup",ffb:"Force feedback",programme:"Test programme",guide:"Guide",learn:"Learning"};
+const WS_GROUPS=[["home","changes"],["aero","balance","tyres","brakes","dampers"],["gp","graphs"],["hanna","endu"],["compare","laps","ffb","programme"],["guide","learn"]];
 // Driver view: the pages a driver needs, explanations open. Engineer view: every sheet, explanations folded.
-const WS_DRIVER=["home","changes","balance","tyres","brakes","gp","hanna","guide"];
+const WS_DRIVER=["home","changes","balance","tyres","brakes","gp","hanna","endu","guide"];
 const wsMode=()=>{ try { return PREFS.get("wsMode")||"engineer"; } catch(e){ return "engineer"; } };
 function renderWsTabs(){
   const el=$("#wstabs"); if (!el) return; const run=runs[current], isA=TABS.some(t=>t[0]===view);
@@ -3964,7 +3964,7 @@ function render(){
     graphs: () => { try { return graphsHTML(run, A, S); } catch(e){ console.error(e); return `<section><h2>Graphs</h2><p class="muted">Couldn't draw the graphs for this stint (${esc(e.message)}).</p></section>`; } },
     tyres: () => `<section><h2>Tyres <small>temperatures, pressures, camber and wear</small></h2><div class="two"><div>${tiresHTML(A,S,run)}</div><div>${wearHTML(A)}
         <div class="grid" style="margin-top:10px"><div class="stat"><div class="k">Rear wheelspin</div><div class="v">${fmt((A.spin||0)*100,0)}%</div><div class="s">of throttle &gt;60% samples</div></div>
-        <div class="stat"><div class="k">Inside rear spin</div><div class="v">${fmt((A.inSpin||0)*100,0)}%</div><div class="s">while cornering on power</div></div></div></div></div></section>` + tyreModelHTML(run, A, S) + racePressureHTML(run, A, S) + safe(()=>nightPlanHTML(run, A, S),"night") + safe(()=>modelRangeHTML(run, "Tyre models"),"range") + safe(()=>tyreThermalHTML(run, A, S),"thermal") + safe(()=>gripTempHTML(run, A, S),"griptemp") + safe(()=>tyreHeatHTML(run, A, S),"heat") + areaCards("tyres") + safe(()=>tyreCsvHTML(run, A),"tyrecsv"),
+        <div class="stat"><div class="k">Inside rear spin</div><div class="v">${fmt((A.inSpin||0)*100,0)}%</div><div class="s">while cornering on power</div></div></div></div></div></section>` + tyreModelHTML(run, A, S) + (RACE.type==="endurance"?`<section><p style="margin:0">Race starting pressures and the stint-by-stint plan for day and night are on the <button class="ghost" data-goto="endu" style="padding:2px 10px">Endurance</button> tab.</p></section>`:"") + safe(()=>modelRangeHTML(run, "Tyre models"),"range") + safe(()=>tyreThermalHTML(run, A, S),"thermal") + safe(()=>gripTempHTML(run, A, S),"griptemp") + safe(()=>tyreHeatHTML(run, A, S),"heat") + areaCards("tyres") + safe(()=>tyreCsvHTML(run, A),"tyrecsv"),
     aero: () => safe(()=>rhSimHTML(run, A),"rhSim") + safe(()=>pointsHTML(run, A),"points") + safe(()=>platStatusHTML(run, A, S),"Aero platform at a glance") + safe(()=>aeroHTML(run, A, S),"aero") + safe(()=>rakeChartsHTML(run, A, S),"rakeCharts") + safe(()=>fastCornersHTML(run, A, S),"fastCorners") + safe(()=>downforceHTML(run, A),"downforce") + safe(()=>bumpHTML(run, A),"bump") + safe(()=>bottomHTML(run, A),"bottom") + safe(()=>platSimHTML(run, A, S),"platSim") + safe(()=>rhcHTML(run, A, S),"rhc") + safe(()=>aeroCmpHTML(run, A, S),"aeroCmp") + safe(()=>optimalRakeHTML(run, A, S),"optimalRake") + safe(()=>rakePhasesHTML(run, A, S),"rakePhases") + safe(()=>aeroOptionsHTML(run, A, S),"aeroOptions") + safe(()=>aeroMapHTML(run, A),"aeroMap") + safe(()=>areaCards("aero"),"cards"),
     balance: () => safeBalanceFeel(run, A) + `<section><h2>Balance <small>understeer angle in degrees (front wheel): higher = more understeer</small></h2>
    ${balanceReady(run,A)?"":`<div class="sugg p2" style="margin:0 0 10px"><h3>First read only</h3><p style="margin:4px 0 0">${balanceWait(run,A)}</p></div>`}
@@ -3983,9 +3983,12 @@ function render(){
     brakes: () => inCarHTML(run, A) + brakesHTML(run, A) + areaCards("brakes"),
     loss: () => gpHTML(run, A),
     gp: () => safe(()=>techHTML(run, A),"Technique scores") + gpHTML(run, A) + safe(()=>inputsHTML(run, A, S),"inputs") + safe(()=>refLapHTML(run, A),"reflap") + (()=>{ try { return teamCompareHTML(run, A); } catch(e){ console.error(e); return ""; } })(),
-    hanna: () => (()=>{ try { return enduranceTestHTML(run, A, S); } catch(e){ console.error(e); return ""; } })() + (()=>{ try { return teamEnduHTML(run, A); } catch(e){ console.error(e); return ""; } })()
-      + safe(()=>pitStopsHTML(run),"pitstops") + safe(()=>strategyHTML(run, A, S),"strategy") + safe(()=>liftPlanHTML(run, A),"liftplan") + safe(()=>raceTempsHTML(run, A, S),"racetemps") + safe(()=>modelRangeHTML(run, "Fuel model"),"range") + safe(()=>fuelModelHTML(run, A),"fuelmodel")
-      + hannaHTML(run, A) + wearModelHTML(run, A, S) + areaCards("fuel"),
+    hanna: () => safe(()=>strategyHTML(run, A, S),"strategy") + safe(()=>pitStopsHTML(run),"pitstops") + safe(()=>modelRangeHTML(run, "Fuel model"),"range") + safe(()=>fuelModelHTML(run, A),"fuelmodel")
+      + hannaHTML(run, A) + areaCards("fuel"),
+    // everything for an endurance race in one place: pressures for every stint (day and night), temperatures, tyre wear and double stints, fuel saving, the endurance test, your teammates
+    endu: () => (RACE.type!=="endurance"?`<section class="verdict warn"><b>Set up for a ${RACE_MODES[RACE.type]?RACE_MODES[RACE.type].label:RACE.type} right now.</b> <span class="muted">The plans below follow the race type and length; switch to Endurance to plan the stints of a long race.</span> <button id="enduSwitch" style="padding:3px 12px;margin-left:6px">Switch to Endurance</button></section>`:"")
+      + safe(()=>racePressureHTML(run, A, S),"racepress") + safe(()=>nightPlanHTML(run, A, S),"night") + safe(()=>raceTempsHTML(run, A, S),"racetemps") + safe(()=>wearModelHTML(run, A, S),"wear")
+      + safe(()=>liftPlanHTML(run, A),"liftplan") + safe(()=>enduranceTestHTML(run, A, S),"endutest") + safe(()=>teamEnduHTML(run, A),"teamendu"),
     ffb: () => ffbHTML(run, A) + safe(()=>inputsHTML(run, A, S),"inputs"),
     guide: () => guideHTML(run),
     programme: () => safe(()=>{ PROG_RUN=progRun(run); return (PROG_RUN!==run?`<p class="muted" style="margin:0 0 8px;font-size:13px">Showing the car you're live in: <b>${esc(PROG_RUN.carName)}</b> at <b>${esc(((PROG_RUN.info.WeekendInfo||{}).TrackDisplayName)||"")}</b>, from its garage setup.</p>`:"") + testProgHTML(PROG_RUN); },"testProg"),
@@ -4030,7 +4033,8 @@ function render(){
   if (view==="laps") drawTrace(run,A);
   if (view==="dampers"){ try { drawRoll(run,A); } catch(e){ console.error("roll", e); } const R=dampRef(run), cs=Object.keys(A.damp||{}), ym=Math.ceil(Math.max(...cs.map(c=>Math.max(...histPct(A.damp[c].hist))), ...(R?cs.map(c=>R.h[c]?Math.max(...R.h[c]):0):[0]), 1)); for (const c of cs) drawHist($("#dh"+c), A.damp[c].hist, {ymax:ym, ref:R&&R.h[c]}); }
   wireSugInputs(run); wireRace(run); wireFfb(); wireTabs(); if (view==="learn") wireLearn(run);
-  if (view==="tyres"){ wireTyreCsv(run, A); wireNightPlan(); }
+  if (view==="tyres") wireTyreCsv(run, A);
+  if (view==="endu"){ wireNightPlan(); const es=$("#enduSwitch"); if (es) es.onclick=()=>{ RACE.type="endurance"; PREFS.set("race", RACE); rerender(); }; }
   if (view==="graphs") wireAnalysis();
   document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>{ view=b.dataset.goto; render(); window.scrollTo(0,0); });
   document.querySelectorAll("[data-rot]").forEach(b=>b.onclick=()=>{ ROT_SEL=b.dataset.rot; const y=window.scrollY; render(); window.scrollTo(0,y); });
@@ -8556,11 +8560,11 @@ function wearModelHTML(run, A, S){
 const EVP={};
 function hannaEventHTML(run, B, LT){
   if (!window.se || !window.se.eventAll) return "";
-  if (!EVS.loaded){ EVS.loaded=true; evLoad().then(()=>{ if (EVS.active && view==="hanna") rerender(); }).catch(()=>{}); return ""; }
+  if (!EVS.loaded){ EVS.loaded=true; evLoad().then(()=>{ if (EVS.active && (view==="hanna"||view==="endu")) rerender(); }).catch(()=>{}); return ""; }
   const e=evActive(); if (!e || !evMatches(run, e)) return "";
   const me=TEAM.driver||myName(run), c=EVP[e.id];
   if (!c || (!c.busy && Date.now()-c.t>60000)){ EVP[e.id]=Object.assign({t:0}, c, {busy:true});
-    evDataPlus(e, me).then(D=>{ EVP[e.id]={P:evPlan(e, D, Object.assign({hours:e.hours}, EV_OPT)), t:Date.now()}; if (view==="hanna") rerender(); }).catch(()=>{ EVP[e.id]={P:null, t:Date.now()}; }); }
+    evDataPlus(e, me).then(D=>{ EVP[e.id]={P:evPlan(e, D, Object.assign({hours:e.hours}, EV_OPT)), t:Date.now()}; if (view==="hanna"||view==="endu") rerender(); }).catch(()=>{ EVP[e.id]={P:null, t:Date.now()}; }); }
   const P=c&&c.P; if (!P) return `<section><h2>Team event · ${esc(e.name)}</h2><p class="muted">${c&&c.t?"No team numbers for this event yet.":"Loading the team's numbers…"}</p></section>`;
   const others=P.drivers.filter(d=>d.driver!==me && Number.isFinite(d.fuel));
   const vs=(d)=>{ const df=d.fuel-B, dl=d.med-LT;
@@ -8763,7 +8767,7 @@ async function teamPull(){
       await new Promise(r=>setTimeout(r,50)); }
     TEAMREF={};   // new laps may have arrived: GP looks again
     await teamLoadStints();
-    if (runs.length && (view==="hanna"||view==="gp")) rerender();
+    if (runs.length && (view==="hanna"||view==="endu"||view==="gp")) rerender();
   } catch(e){}
   TEAM_PULL=false;
 }
@@ -9969,7 +9973,7 @@ function lapRowsFor(recs){
   if (miss.length && window.se && window.se.dataLaps && !LROWS_PEND){ LROWS_PEND=true;
     (async()=>{ for (const r of miss.slice(0,120)){ try { LROWS[r.id]=(await window.se.dataLaps(r.id))||[]; } catch(e){ LROWS[r.id]=[]; } }
       LROWS_PEND=false; MODEL_VER++; runs.forEach(r=>{ if (r.A && r.A.tw && r.A.tw.measured && !r.A.tw.measured.sure) r.A.tw=null; });   // more laps loaded: the tyre window may now be measurable
-      if (runs.length && ["tyres","hanna","graphs","learn"].includes(view)) rerender(); })(); }
+      if (runs.length && ["tyres","hanna","endu","graphs","learn"].includes(view)) rerender(); })(); }
   return recs.map(r=>({r, rows:LROWS[r.id]})).filter(x=>Array.isArray(x.rows)); }
 const thisStintRows = (run, A) => { try { return {r:{id:"this", trackT:parseFloat((run.info.WeekendInfo||{}).TrackSurfaceTemp), airT:parseFloat((run.info.WeekendInfo||{}).TrackAirTemp), med:median(A.rep.map(l=>l.time))}, rows:lapRowsOf(run,A)}; } catch(e){ return null; } };
 // --- 3) the fuel effect, measured: lap time against fuel load, tyre age and track temperature over all your stints here ---
