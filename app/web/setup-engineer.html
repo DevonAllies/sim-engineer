@@ -157,7 +157,7 @@ html.wb header{max-width:none;padding:8px 14px;border-bottom:1px solid var(--lin
 html.wb header h1{font-size:15px;letter-spacing:.02em;text-transform:uppercase}
 html.wb header p{font-size:12px}
 html.wb main{max-width:none;padding:0 12px 40px}
-html.wb .layout{grid-template-columns:184px minmax(0,1fr);gap:10px;margin-top:10px}
+html.wb .layout{grid-template-columns:230px minmax(0,1fr);gap:10px;margin-top:10px}
 /* sidebar = the project tree */
 html.wb .side{border-radius:4px;padding:6px;gap:2px;background:#191c21}
 html.wb .side .tab{background:transparent;border:1px solid transparent;color:var(--ink);padding:5px 8px;border-radius:3px;font-size:13px}
@@ -235,6 +235,10 @@ html.wb .chip{border-radius:3px}
 html.wb .seg{border-radius:4px}
 html.wb .badge{color:#111}
 html.wb #sessbar{display:none!important}
+html.wb .side .tab.stint{align-items:flex-start;text-align:left;padding:6px 8px}
+html.wb .side .tab.stint span{display:flex;flex-direction:column;gap:1px;min-width:0}
+html.wb .side .tab.stint small{color:var(--muted);font-size:11.5px;white-space:normal}
+html.wb .side .tab{font-size:13.5px;padding:7px 10px}
 </style>
 </head>
 <body>
@@ -701,6 +705,8 @@ const WANT = ["SessionTime","Lap","LapDistPct","LapDist","Speed","Throttle","Thr
  "dcBrakeBias","dcTractionControl","dcABS","FuelLevel","LapLastLapTime","LapBestLapTime","LapDeltaToBestLap","PlayerCarInPitStall",
  "TrackWetness","Precipitation","PitSvFlags","WeatherDeclaredWet","PlayerTireCompound","AirTemp","TrackTempCrew","SessionTimeOfDay","SolarAltitude"];   // wet or dry, and which tyres: models learn each separately
 
+// session text: iRacing writes UTF-8 (the ° in wing angles), older files Latin-1; read UTF-8 when it is valid
+function yamlText(bytes){ let n=bytes.indexOf(0); if (n<0) n=bytes.length; const b=bytes.subarray(0,n); try { return new TextDecoder("utf-8",{fatal:true}).decode(b); } catch(e){ return cstr(b); } }
 function cstr(bytes){ let s=""; for(const b of bytes){ if(!b) break; s+=String.fromCharCode(b);} return s; }
 
 // header + variable list + session info (same layout in .ibt files and iRacing's live shared memory)
@@ -715,7 +721,7 @@ function parseMeta(buf){
     vars[nm] = {type:i32(o), off:i32(o+4), count:i32(o+8)};
     units[nm] = cstr(new Uint8Array(buf,o+112,32));
   }
-  const info = parseYaml(cstr(new Uint8Array(buf, siOff, siLen)));
+  const info = parseYaml(yamlText(new Uint8Array(buf, siOff, siLen)));
   return {vars, units, info, bufLen, tick:i32(8)||60};
 }
 function decodeRec(dv, p, vars){
@@ -3822,7 +3828,7 @@ let LIVE_OK=false, APP_OK=false, APPVER="";
 function fitSide(){ const s=document.querySelector(".side"), L=document.querySelector(".layout"); if (!s || !L) return;
   if (getComputedStyle(s).position!=="sticky"){ s.style.maxHeight=""; return; }
   const r=L.getBoundingClientRect(), top=Math.max(10, r.top), bottom=Math.min(innerHeight-10, r.bottom);
-  s.style.maxHeight=Math.max(160, bottom-top)+"px"; }
+  s.style.maxHeight=Math.max(160, bottom-top)+"px"; s.style.height=document.documentElement.classList.contains("wb")?s.style.maxHeight:""; }
 let fitQ=0; const fitSoon=()=>{ fitSide(); if (fitQ) return; fitQ=setTimeout(()=>{ fitQ=0; fitSide(); }, 60); };   // now, and again once the page has laid out
 addEventListener("scroll", fitSoon, {passive:true}); addEventListener("resize", fitSoon);
 new MutationObserver(fitSoon).observe(document.documentElement, {childList:true, subtree:true});
@@ -3832,7 +3838,7 @@ function renderNav(){
   const panels = PANELS.filter(([k])=> k==="live"||k==="drivers" ? LIVE_OK : k==="overlays" ? APP_OK : true);
   $("#sidenav").innerHTML = `<div class="navh">App</div>${panels.map(([k,l])=>`<button class="tab ${view===k?"on":""}" data-v="${k}">${l}</button>`).join("")}
     <div class="navh">Stints${run?``:`<div class="muted" style="font-weight:400;text-transform:none;letter-spacing:0">drive, or open a recording</div>`}</div>
-    ${runs.map((r,i)=>`<button class="tab ${i===current&&TABS.some(t=>t[0]===view)?"on":""}" data-run="${i}" title="${esc(r.name||"")}">${esc(r.short)}</button>`).join("")}
+    ${runs.map((r,i)=>`<button class="tab stint ${i===current&&TABS.some(t=>t[0]===view)?"on":""}" data-run="${i}" title="${esc(r.name||"")}"><span><b>${esc(r.short)}</b><small>${esc(r.carName||r.carPath||"")}${r.A&&r.A.best&&r.A.best.time?" · "+fmtTime(r.A.best.time):""}</small></span></button>`).join("")}
     ${run && !TABS.some(t=>t[0]===view)?`<button class="tab" data-v="${WS_LAST}">↩ Back to the stint</button>`:""}
     ${APPVER?`<div class="muted" style="font-size:11px;margin:14px 8px 4px">Setup Engineer v${esc(APPVER)}</div>`:""}`;
   document.querySelectorAll("#sidenav .tab").forEach(b=>b.onclick=()=>{ if (b.dataset.run!=null){ current=+b.dataset.run; LIVE.follow = !LIVE.run || runs[current]===LIVE.run; if (!TABS.some(t=>t[0]===view)) view=WS_LAST; } else view=b.dataset.v; render(); window.scrollTo(0,0); });
