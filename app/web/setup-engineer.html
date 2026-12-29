@@ -5214,7 +5214,7 @@ function trackNeed(run, A){ const ch=run.ch; let fc=0, ff=0; for (const j of A.i
 // the target: from your own stints here once 3+ different setups sit clearly apart (more than the stint-to-stint wobble), else a rough guide from the track
 function ptsTarget(run, A, ref){
   const trk=learnTrackOf(run), K=tpTempK(run).k, corr=(m,T)=>Number.isFinite(T)?m-K*(T-30):m, nz=ptsNoise(run.carPath);
-  const pts=ptsRecs(run.carPath).filter(r=>r.track===trk && Number.isFinite(r.med) && (r.laps||0)>=3).map(r=>({r, p:ptsOf(r.aero,ref,r.track), t:corr(r.med,r.trackT)})).filter(x=>x.p && Number.isFinite(x.p.df));
+  const pts=ptsRecs(run.carPath).filter(r=>r.track===trk && Number.isFinite(r.med) && (r.laps||0)>=3).map(r=>({r, p:ptsOf(r.aero,ref,r.track), t:corr(paceOf(r).t,r.trackT)})).filter(x=>x.p && Number.isFinite(x.p.df));
   const lvKey=r=>{ const a=r.aero; return Number.isFinite(a.w)&&Number.isFinite(a.sF)&&Number.isFinite(a.sR) ? `${a.w}|${Math.round(a.sF/2)}|${Math.round(a.sR/2)}` : null; };
   const g={}; for (const x of pts){ const s=lvKey(x.r); if (s) (g[s]=g[s]||[]).push(x); }
   const lv=Object.values(g).filter(v=>v.length>=3).map(v=>({df:median(v.map(x=>x.p.df)), t:median(v.map(x=>x.t)), n:v.length}));
@@ -5272,10 +5272,10 @@ function aeroCmpHTML(run, A, S){
   const recs=Object.values(LEARN||{}).filter(r=>r.car===run.carPath && r.track===trk && r.aero && r.id!==run.learnedId && !r.wet).sort((a,b)=>b.date-a.date); if (!recs.length) return "";
   const progBase=(()=>{ const P=PREFS.get(tpKeyOf(run,"car")); if (!P) return null; try { const b=tpStatus(run,P).find(s=>s.id==="base"); return b && b.stints[0] ? b.stints[0].id : null; } catch(e){ return null; } })();
   if (!AERO_CMP || !recs.some(r=>r.id===AERO_CMP)) AERO_CMP=progBase || recs[0].id; const o=recs.find(r=>r.id===AERO_CMP), oa=o.aero;
-  const wi=run.info.WeekendInfo||{}, tNow=parseFloat(wi.TrackSurfaceTemp), medNow=A.rep&&A.rep.length?median(A.rep.map(l=>l.time)):NaN, corr=(m,T)=>Number.isFinite(T)?m-K*(T-30):m;
+  const wi=run.info.WeekendInfo||{}, tNow=parseFloat(wi.TrackSurfaceTemp), medNow=A.rep&&A.rep.length?paceOf({med:median(A.rep.map(l=>l.time)), laps:A.rep.length, seq:seqOf(A)}).t:NaN, corr=(m,T)=>Number.isFinite(T)?m-K*(T-30):m;
   const dt=d=>new Date(d).toLocaleString([], {weekday:"short", day:"2-digit", month:"short", hour:"2-digit", minute:"2-digit"});
   const W=(PROFILES[run.carPath]||{}).aeroWin, RW=rakeWindow(run,S);
-  const rows=[["Track temperature", tNow, o.trackT, "°C", 0], ["Typical lap (temperature taken out)", corr(medNow,tNow), corr(o.med,o.trackT), "s", 2, "time"],
+  const rows=[["Track temperature", tNow, o.trackT, "°C", 0], ["Settled pace (temperature taken out)", corr(medNow,tNow), corr(paceOf(o).t,o.trackT), "s", 2, "time"],
     ["Wing", me.w, oa.w, "°", 1], ["Front / rear springs", me.kF, oa.kF, "N/mm", 0, null, me.kR, oa.kR], ["Front / rear bump gap", me.gF, oa.gF, "mm", 0, null, me.gR, oa.gR],
     ["Static ride height F / R (garage)", me.sF, oa.sF, "mm", 1, null, me.sR, oa.sR],
     ["Fast corners: front / rear", me.fcF, oa.fcF, "mm", 1, null, me.fcR, oa.fcR], ["Fast corners: rake", me.fcRake, oa.fcRake, "mm", 1], ["Fast corners: time in the rake window", me.fcIn, oa.fcIn, "%", 0],
@@ -7802,6 +7802,7 @@ function trafficHTML(run, A){
   return `<section><h2>In traffic <small>the balance behind another car, kept apart from the clean-air balance</small></h2>${table}${advice}
     <p class="muted" style="font-size:12px">Laps in traffic don't change the clean-air balance, the aero learning or the setup suggestions; they're learned here on their own. Fuel, lap time and tyres still count them.</p></section>`;
 }
+const seqOf = A => A.rep.slice().sort((a,b)=>a.lap-b.lap).map(l=>+l.time.toFixed(3));
 function learnRecord(run, A, opts){
   const dry = opts && opts.dry;   // dry: build the summary (for a teammate's recording) but never store it as yours
   if (run.team) return;   // a teammate's lap is never learned as yours
@@ -7835,6 +7836,7 @@ function learnRecord(run, A, opts){
     wearUsed: A.wear && A.wear.laps>0 ? {laps:A.wear.laps, F:num(Math.max(...["LF","RF"].filter(c=>A.wear.t[c]).map(c=>100-A.wear.t[c].min))), R:num(Math.max(...["LR","RR"].filter(c=>A.wear.t[c]).map(c=>100-A.wear.t[c].min)))} : null,
     // tread used per lap (front / rear, worst tyre of the axle), for Hanna's double-stint call before she has measured it
     wearF:num(A.wear && A.wear.t.LF && A.wear.t.RF ? Math.max(A.wear.t.LF.perLap, A.wear.t.RF.perLap) : NaN), wearR:num(A.wear && A.wear.t.LR && A.wear.t.RR ? Math.max(A.wear.t.LR.perLap, A.wear.t.RR.perLap) : NaN)};
+  rec.seq = seqOf(A);   // the counted laps in order: were you still getting quicker?
   rec.lapRows = lapRowsOf(run, A);   // every lap of the stint: its own table in the database, and the car + track CSV
   // endurance testing: how much the lap time drops over the stint (s per lap, clean laps in order), and the tank size
   { const L=A.rep.slice().sort((a,b)=>a.lap-b.lap); if (L.length>=5){ const c=fitLS(L.map(l=>[l.lap]), L.map(l=>l.time)); if (c && Number.isFinite(c[1])) rec.deg=num(c[1]); } }
@@ -7951,6 +7953,22 @@ function sectorPace(a, b){
   const A=rowsOf(a), B=rowsOf(b); if (A.length<2 || B.length<2) return null; const n=A[0].sectors.length;
   if (!A.every(x=>x.sectors.length===n) || !B.every(x=>x.sectors.length===n)) return null;
   let d=0; for (let i=0;i<n;i++) d+=median(B.map(x=>x.sectors[i]))-median(A.map(x=>x.sectors[i])); return Number.isFinite(d)?d:null; }
+// The pace a stint is judged on. When you were still getting quicker through a stint, its typical lap is mostly you, not the car,
+// so only the laps after you'd settled count: the last third, at least 3. Otherwise the typical lap. seq = the counted laps in order.
+function paceOf(r){
+  if (!r) return {t:NaN, sd:NaN, n:0, imp:0}; if (r._pace && r._pace.med===r.med && r._pace.seq===r.seq) return r._pace;
+  let P;
+  if (Array.isArray(r.from) && LEARN){ const L=r.from.map(id=>LEARN[id]).filter(x=>x&&Number.isFinite(x.med)), Q=L.map(paceOf), W=L.reduce((a,x)=>a+x.laps,0);
+    if (W) P={t:L.reduce((a,x,i)=>a+Q[i].t*x.laps,0)/W, sd:r.sd, n:Q.reduce((a,q)=>a+q.n,0), imp:Math.max(...Q.map(q=>q.imp))}; }
+  const q=Array.isArray(r.seq)?r.seq.filter(Number.isFinite):[];
+  if (!P && q.length>=4){ const h=q.length>>1, gain=median(q.slice(0,h))-median(q.slice(-h));
+    if (gain>Math.max(0.4, 0.003*median(q))){ const L=q.slice(-Math.max(3,Math.ceil(q.length/3))), m=mean(L);
+      P={t:median(L), sd:Math.sqrt(L.reduce((a,b)=>a+(b-m)*(b-m),0)/(L.length-1)), n:L.length, imp:gain}; } }
+  if (!P) P={t:r.med, sd:r.sd, n:r.laps||q.length||1, imp:0};
+  P.med=r.med; P.seq=r.seq; Object.defineProperty(r,"_pace",{value:P, enumerable:false, configurable:true, writable:true}); return P; }
+// two stints' pace apart, and whether that's more than the lap-to-lap spread can explain
+function paceDiff(a, b){ const A=paceOf(a), B=paceOf(b), s=x=>Math.max(0.15, Number.isFinite(x.sd)?x.sd:0.3), se=1.25*Math.sqrt(s(A)**2/Math.max(1,A.n)+s(B)**2/Math.max(1,B.n)), d=B.t-A.t;
+  return {d, se, clear:Math.abs(d)>Math.max(0.1, 2*se), A, B}; }
 function learnModel(car){
   const ck=car+"|"+LEARN_VER+"|"+(typeof MODEL_VER!=="undefined"?MODEL_VER:0); if (LEARN_CACHE[ck]) return LEARN_CACHE[ck];   // MODEL_VER: stored laps (sectors) finished loading
   const by={}; for (const r of pooledStints(car)) if (r.laps>=2 && r.med>0) (by[r.track]=by[r.track]||[]).push(r);   // short same-setup stints come in combined
@@ -7961,8 +7979,8 @@ function learnModel(car){
     for (let i=1;i<list.length;i++){ const a=list[i-1], b=list[i];
       if (b.date-a.date > 21*864e5) continue;                                     // weeks apart: different patch / conditions
       const ch=learnDiff(a.setup,b.setup), dT=(a.trackT!=null&&b.trackT!=null)? b.trackT-a.trackT : null;
-      const sp=Math.max(a.med,b.med)>180 ? sectorPace(a,b) : null;
-      const p={a, b, ch, dPace:sp!=null?sp:b.med-a.med, bySector:sp!=null, dT, dBal:{entry:dBal(a,b,"entry"), mid:dBal(a,b,"mid"), exit:dBal(a,b,"exit")}, dSlides:(b.slides??0)-(a.slides??0), dSd:b.sd-a.sd};
+      const imp=paceOf(a).imp>0||paceOf(b).imp>0, sp=Math.max(a.med,b.med)>180 && !imp ? sectorPace(a,b) : null;
+      const p={a, b, ch, dPace:sp!=null?sp:paceOf(b).t-paceOf(a).t, bySector:sp!=null, imp, dT, dBal:{entry:dBal(a,b,"entry"), mid:dBal(a,b,"mid"), exit:dBal(a,b,"exit")}, dSlides:(b.slides??0)-(a.slides??0), dSd:b.sd-a.sd};
       (ch.length? pairs : same).push(p); } }
   // how much faster you get from one stint to the next with NO setup change (track rubbering in, you learning the track)
   const sp=same.filter(p=>p.dT==null || Math.abs(p.dT)<=6).map(p=>p.dPace).sort((x,y)=>x-y);
@@ -7972,7 +7990,8 @@ function learnModel(car){
     if (p.ch.length>3 || p.hot) continue;                                          // too many changes at once, or the track temperature moved a lot
     for (const c of p.ch){ const e=eff[c.k]||(eff[c.k]={k:c.k, label:c.label, dir:c.dir, trials:[]});
       // short stints are noisy: they count less
-      e.trials.push({w: (p.ch.length===1?1:0.5) * Math.min(1, Math.min(p.a.laps, p.b.laps)/10), pace:p.adj, bal:p.dBal, slides:p.dSlides, track:p.b.trackName, date:p.b.date, with:p.ch.filter(x=>x!==c).map(x=>x.txt)}); } }
+      e.trials.push({w: (p.ch.length===1?1:0.5) * (p.imp?0.5:1) * Math.min(1, Math.min(p.a.laps, p.b.laps)/10), pace:p.adj,   // you were still improving in one of them: half weight
+         bal:p.dBal, slides:p.dSlides, track:p.b.trackName, date:p.b.date, with:p.ch.filter(x=>x!==c).map(x=>x.txt)}); } }
   for (const e of Object.values(eff)){ const W=e.trials.reduce((s,t)=>s+t.w,0);
     e.n=e.trials.length; e.pace=e.trials.reduce((s,t)=>s+t.w*t.pace,0)/W;
     e.helped=e.trials.filter(t=>t.pace<-0.1).length; e.hurt=e.trials.filter(t=>t.pace>0.1).length;
@@ -8108,9 +8127,9 @@ function guardSug(run, A, sug){
 // your style: the balance you're fastest with in this car (across tracks)
 function learnStyle(car){
   const L=Object.values(LEARN||{}).filter(r=>r.car===car && r.date>=LEARN_CUTOFF && r.bal && r.bal.mid!=null && r.laps>=minLaps(r)); if (L.length<6) return {n:L.length};
-  const best={}; for (const r of L) best[r.track]=Math.min(best[r.track]||1e9, r.med);
+  const best={}; for (const r of L) best[r.track]=Math.min(best[r.track]||1e9, paceOf(r).t);
   const B={loose:[], neutral:[], push:[]};
-  for (const r of L){ const u=(r.bal.mid + (r.bal.entry??r.bal.mid))/2; B[u<-0.4?"loose":u>0.7?"push":"neutral"].push((r.med/best[r.track]-1)*100); }
+  for (const r of L){ const u=(r.bal.mid + (r.bal.entry??r.bal.mid))/2; B[u<-0.4?"loose":u>0.7?"push":"neutral"].push((paceOf(r).t/best[r.track]-1)*100); }
   const S=Object.fromEntries(Object.entries(B).map(([k,v])=>[k,{n:v.length, gap:v.length? v.reduce((a,b)=>a+b,0)/v.length : null}]));
   const ok=Object.entries(S).filter(([,v])=>v.n>=2).sort((a,b)=>a[1].gap-b[1].gap);
   return {n:L.length, S, fastest: ok.length>=2 ? ok[0][0] : null};
@@ -8132,7 +8151,12 @@ function ndHead(D){ const p=D.prev, n=D.me.laps, L=n+" clean lap"+(n===1?"":"s")
   const w=ndWhen(p.r.date);
   if (p.kind==="same") return L+" on <b>the same setup as "+w+"</b>, so this adds to your baseline. "+(n>=D.need?"Next: change one thing and drive "+D.need+" or more clean laps.":"It needs "+D.need+" clean laps to count.")+" <span class=\"muted\">Meant to test a change? It wasn't on the car in this run.</span>";
   const c="<b>"+esc(p.ch.slice(0,3).map(x=>x.txt).join("; "))+(p.ch.length>3?" and "+(p.ch.length-3)+" more":"")+"</b>";
-  return L+". Changed since "+w+": "+c+"."+(p.kind==="short"?" One of the two stints is too short to judge it ("+D.need+" clean laps needed).":p.kind==="many"?" That's too many changes at once to tell which one mattered.":p.kind==="temp"?" The track was "+fmt(Math.abs(p.dT),0)+"°C "+(p.dT>0?"warmer":"cooler")+", too different to credit the change.":" That's a fair test."); }
+  return L+". Changed since "+w+": "+c+"."+(p.kind==="short"?" One of the two stints is too short to judge it ("+D.need+" clean laps needed).":p.kind==="many"?" That's too many changes at once to tell which one mattered.":p.kind==="temp"?" The track was "+fmt(Math.abs(p.dT),0)+"°C "+(p.dT>0?"warmer":"cooler")+", too different to credit the change.":" That's a fair test. "+ndVerdict(p.r, D.me)); }
+// what the settled laps say, and which laps were left out because you were still finding time
+function ndVerdict(old, me){ const x=paceDiff(old, me); if (!Number.isFinite(x.d)) return "";
+  const how=Math.abs(x.d).toFixed(2)+" s a lap "+(x.d<0?"quicker":"slower"), v=x.clear?"On your settled laps it was <b>"+how+"</b>.":"On your settled laps there's <b>no clear difference</b> ("+how+", within your lap-to-lap spread).";
+  const im=[[x.A,"the "+ndWhen(old.date)+" stint"],[x.B,"this stint"]].filter(([q])=>q.imp>0).map(([q,n])=>n+" ("+q.imp.toFixed(1)+" s from the first half to the second, so only its last "+q.n+" laps count)");
+  return v+(im.length?" You were still getting quicker in "+im.join(" and in ")+".":""); }
 function newDataHTML(run){
   const D=newData(run); if (!D) return ""; if (D.isNew) try { localStorage.setItem(ND_SEEN, D.me.id); } catch(e){}
   const ord={test:0, same:1, temp:2, many:3, short:4}, R=[...D.rows].sort((a,b)=>(a===D.prev?-1:b===D.prev?1:0) || ord[a.kind]-ord[b.kind] || b.r.date-a.r.date).slice(0,5);
@@ -8141,9 +8165,9 @@ function newDataHTML(run){
   const what={test:x=>"<b class=\"ok\">Fair test</b> of the change"+deg(x), same:x=>"Same setup: more baseline"+deg(x), temp:x=>"Conditions too different"+deg(x), many:x=>x.ch.length+" settings differ: shows which is quicker, not why"+deg(x), short:x=>"Too few clean laps ("+Math.min(x.r.laps,D.me.laps)+")"+deg(x)};
   return `<section id="newdata"><h2>${D.isNew?"New data: what to compare it with":"What this stint can be compared with"} <small>${esc(D.me.trackName||"")}</small></h2>
     <p class="summary" data-keep>${ndHead(D)}</p>
-    ${R.length?`<div class="tablewrap"><table style="font-size:13px"><tr><th>Compare with</th><th>Setup</th><th>What's different</th><th>Typical lap</th><th>Best lap</th><th>What it can tell you</th><th></th></tr>
-    ${R.map(x=>`<tr><td style="white-space:nowrap">${ndWhen(x.r.date)}<br><span class="muted">${x.r.laps} laps</span></td><td>${esc(String(x.r.setupName||"–").split(/[\\/]/).pop().replace(/\.sto$/i,""))}</td><td>${x.ch.length?esc(x.ch.slice(0,3).map(c=>c.txt).join("; "))+(x.ch.length>3?` <span class="muted">+${x.ch.length-3} more</span>`:""):'<span class="muted">nothing</span>'}</td><td>${sg(D.me.med-x.r.med)}</td><td>${sg(D.me.best-x.r.best)}</td><td>${what[x.kind](x)}</td><td><button class="ghost" data-cmpwith="${esc(x.r.id)}" style="padding:2px 10px">Compare</button></td></tr>`).join("")}</table></div>
-    <p class="muted" style="font-size:12px;margin:6px 0 0">Lap times: this stint against that one, minus = this one is faster.${D.rows.length>R.length?` ${D.rows.length-R.length} older stint${D.rows.length-R.length>1?"s":""} under Compare stints.`:""}</p>`:""}</section>`; }
+    ${R.length?`<div class="tablewrap"><table style="font-size:13px"><tr><th>Compare with</th><th>Setup</th><th>What's different</th><th>Settled pace</th><th>Best lap</th><th>What it can tell you</th><th></th></tr>
+    ${R.map(x=>`<tr><td style="white-space:nowrap">${ndWhen(x.r.date)}<br><span class="muted">${x.r.laps} laps</span></td><td>${esc(String(x.r.setupName||"–").split(/[\\/]/).pop().replace(/\.sto$/i,""))}</td><td>${x.ch.length?esc(x.ch.slice(0,3).map(c=>c.txt).join("; "))+(x.ch.length>3?` <span class="muted">+${x.ch.length-3} more</span>`:""):'<span class="muted">nothing</span>'}</td><td>${sg(paceOf(D.me).t-paceOf(x.r).t)}</td><td>${sg(D.me.best-x.r.best)}</td><td>${what[x.kind](x)}</td><td><button class="ghost" data-cmpwith="${esc(x.r.id)}" style="padding:2px 10px">Compare</button></td></tr>`).join("")}</table></div>
+    <p class="muted" style="font-size:12px;margin:6px 0 0">Lap times: this stint against that one, minus = this one is faster. Settled pace is your typical lap, or just the last laps of a stint where you were still getting quicker.${D.rows.length>R.length?` ${D.rows.length-R.length} older stint${D.rows.length-R.length>1?"s":""} under Compare stints.`:""}</p>`:""}</section>`; }
 // the same news in one line on the other pages, until you've seen the comparison
 function newDataStrip(run){ if (view==="home") return ""; try { const D=newData(run); if (!D || !D.isNew || localStorage.getItem(ND_SEEN)===D.me.id) return "";
     return `<div class="sugg p2" id="newdatastrip" style="margin:0 0 10px"><h3 style="margin:0">New data to compare</h3><p style="margin:4px 0 6px">${ndHead(D)}</p><button class="ghost" data-ndgo="1" style="padding:2px 10px">See what to compare it with</button></div>`; } catch(e){ console.error("newdata", e); return ""; } }
@@ -8167,13 +8191,13 @@ function learnHTML(run){
   const st=learnStyle(run.carPath), styleW={loose:"a loose, pointy car", neutral:"a neutral car", push:"a planted car with a bit of understeer"};
   return `<section><h2>What I've learned <small>${esc(run.carName)} · from every stint you drive, kept on this PC</small></h2>
     <p class="summary">${list.length ? `${list.length} stint${list.length>1?"s":""} at this track${list.length?`, best ever ${fmtTime(Math.min(...list.map(r=>r.best)))}`:""}. ` : "No stints saved at this track yet: every stint you finish (or .ibt you open) is added. "}
-     ${M.pairs.length+M.same.length ? `From one stint to the next with no setup change you normally go ${M.base<=0?"−":"+"}${Math.abs(M.base).toFixed(2)} s per lap (track rubbering in, you getting quicker), so that's taken off before judging a change.` : ""}</p>
+     ${M.pairs.length+M.same.length ? `From one stint to the next with no setup change you normally go ${M.base<=0?"−":"+"}${Math.abs(M.base).toFixed(2)} s per lap (track rubbering in, you getting quicker), so that's taken off before judging a change. In a stint where you were still getting quicker lap by lap, only the settled laps at the end are compared, and it counts half.` : ""}</p>
     ${st.fastest ? `<p class="summary">Your style: you're fastest in this car with <b>${styleW[st.fastest]}</b> (${Object.entries(st.S).filter(([,v])=>v.n).map(([k,v])=>`${k} ${v.gap.toFixed(2)}% off your best, ${v.n} stints`).join(" · ")}). Suggestions are worth reading with that in mind.</p>`
       : st.n>=6 ? `<p class="muted" style="font-size:13px">Your style: so far you've driven this car with mostly the same balance, so there's nothing to compare yet. It shows once you've done a few stints with the car looser or tighter.</p>`
       : `<p class="muted" style="font-size:13px">Your style (the balance you're fastest with) shows after about 6 stints of 3+ clean laps in this car (${st.n} so far).</p>`}
   </section>
   <section><h2>Stints at this track <small>newest first</small></h2>${list.length ? `<div class="tablewrap"><table><tr><th>When</th><th>Session</th><th>Laps</th><th>Best</th><th>Typical lap</th><th>Spread</th><th>Entry / mid / exit</th><th>Track</th><th>Setup changes from the stint before</th><th>Lap time change</th></tr>
-    ${list.map(r=>{ const p=prevOf(r); return `<tr${r.pooled?' style="background:rgba(217,154,43,.08)"':""}><td style="white-space:nowrap">${dt(r.date)}${r.pooled?` <span class="tag" title="${esc(poolNote(r))}">combined</span>`:r.live?"":` <span class="tag">ibt</span>`}</td><td>${esc(r.session||"")}${r.pooled?`<div class="muted" style="font-size:11px">${esc(poolNote(r))}: learning from laps of stints that were each too short</div>`:""}</td><td>${r.laps}${r.pooled?"ᶜ":""}</td><td>${fmtTime(r.best)}</td><td>${fmtTime(r.med)}</td><td>±${fmt(r.sd,2)} s</td>
+    ${list.map(r=>{ const p=prevOf(r); return `<tr${r.pooled?' style="background:rgba(217,154,43,.08)"':""}><td style="white-space:nowrap">${dt(r.date)}${r.pooled?` <span class="tag" title="${esc(poolNote(r))}">combined</span>`:r.live?"":` <span class="tag">ibt</span>`}</td><td>${esc(r.session||"")}${r.pooled?`<div class="muted" style="font-size:11px">${esc(poolNote(r))}: learning from laps of stints that were each too short</div>`:""}</td><td>${r.laps}${r.pooled?"ᶜ":""}</td><td>${fmtTime(r.best)}</td><td>${fmtTime(r.med)}${paceOf(r).imp?`<div class="muted" style="font-size:11px" title="you were still getting quicker, so your last ${paceOf(r).n} laps are the ones compared">settled ${fmtTime(paceOf(r).t)}</div>`:""}</td><td>±${fmt(r.sd,2)} s</td>
       <td>${bw(r.bal&&r.bal.entry)} / ${bw(r.bal&&r.bal.mid)} / ${bw(r.bal&&r.bal.exit)}</td><td>${r.trackT!=null?Math.round(r.trackT)+"°C":"–"}</td>
       <td style="font-size:12px">${r.laps<minLaps(r) ? `<span class="muted">under ${minLaps(run)} clean laps: too short to learn from</span>` : p ? (p.ch.length ? p.ch.map(c=>esc(c.txt)).join("<br>") : `<span class="muted">no change</span>`) : `<span class="muted">first stint of 5+ laps</span>`}</td>
       <td>${p ? (p.ch.length ? sgnS(p.adj) + (p.hot?` <span class="muted" style="font-size:11px">temp ${p.dT>0?"+":""}${Math.round(p.dT)}°C</span>`:"") : sgnS(p.dPace)) : "–"}</td></tr>`; }).join("")}</table></div>` : `<p class="muted">Nothing yet.</p>`}
@@ -9470,7 +9494,7 @@ function setupModel(car){
     const cols=[...info.map(c=>({c, f:i=>{ const v=V[i][c.k]; return Number.isFinite(v)? (v-c.mean)/c.step : 0; }})),
       {cov:"temp", label:"track temperature +10°C", f:i=>Number.isFinite(R[i].trackT)? (R[i].trackT-30)/10 : 0},
       {cov:"order", label:"next stint the same day", f:i=>Math.min(order[i],5)}];
-    const T={entry:i=>R[i].bal.entry, mid:i=>R[i].bal.mid, exit:i=>R[i].bal.exit, pace:i=>(R[i].med/median(R.filter(q=>q.track===R[i].track).map(q=>q.med))-1)*100};
+    const T={entry:i=>R[i].bal.entry, mid:i=>R[i].bal.mid, exit:i=>R[i].bal.exit, pace:i=>(paceOf(R[i]).t/median(R.filter(q=>q.track===R[i].track).map(q=>paceOf(q).t))-1)*100};
     const out={};
     for (const [t,g] of Object.entries(T)){
       const use=rows.filter(i=>Number.isFinite(g(i)));
@@ -9800,8 +9824,8 @@ function tpTempK(run){
   const groups={}; for (const r of Object.values(LEARN||{})) if (r.car===run.carPath && r.track===trk && !r.wet && r.setup && Number.isFinite(r.trackT) && Number.isFinite(r.med) && (r.laps||0)>=3){
     const g=JSON.stringify(Object.entries(r.setup).filter(([k])=>!/InCarAdjustments|InCarDials|BrakePressureBias|TractionControl|ABSsetting|StartingPressure|ColdPressure|FuelLevel/i.test(k)).sort()); (groups[g]=groups[g]||[]).push(r); }
   let sxy=0, sxx=0, n=0;
-  for (const L of Object.values(groups)){ if (L.length<2) continue; const w=r=>r.laps||1, W=L.reduce((a,r)=>a+w(r),0), mT=L.reduce((a,r)=>a+r.trackT*w(r),0)/W, mL=L.reduce((a,r)=>a+r.med*w(r),0)/W;
-    for (const r of L){ sxy+=w(r)*(r.trackT-mT)*(r.med-mL); sxx+=w(r)*(r.trackT-mT)**2; } n+=L.length; }
+  for (const L of Object.values(groups)){ if (L.length<2) continue; const w=r=>r.laps||1, W=L.reduce((a,r)=>a+w(r),0), mT=L.reduce((a,r)=>a+r.trackT*w(r),0)/W, mL=L.reduce((a,r)=>a+paceOf(r).t*w(r),0)/W;
+    for (const r of L){ sxy+=w(r)*(r.trackT-mT)*(paceOf(r).t-mL); sxx+=w(r)*(r.trackT-mT)**2; } n+=L.length; }
   const own = sxx>=40 ? sxy/sxx : NaN, k = Number.isFinite(own) ? Math.max(0, Math.min(0.25, own)) : 0.08;
   return TP_TK[key]={k, own:Number.isFinite(own), n}; }
 function tpScore(L, run){
@@ -9809,7 +9833,7 @@ function tpScore(L, run){
   const W=(f)=>{ let s=0,n=0; for (const r of L){ const v=f(r), w=r.laps||1; if (Number.isFinite(v)){ s+=v*w; n+=w; } } return n?s/n:NaN; };
   const tw=run && run.A && run.A.tw, out={};
   const K=run ? tpTempK(run).k : 0.08;
-  out.lap = W(r=>Number.isFinite(r.trackT) ? r.med - K*(r.trackT-30) : r.med);
+  out.lap = W(r=>Number.isFinite(r.trackT) ? paceOf(r).t - K*(r.trackT-30) : paceOf(r).t);
   out.cons = 0.5*(W(r=>r.sd)||0);
   const balT=0.3+(run ? (()=>{ try { return balPref(run).total||0; } catch(e){ return 0; } })() : 0);
   { const d=["entry","mid","exit"].map(k=>W(r=>r.bal&&r.bal[k])).filter(Number.isFinite).map(u=>Math.abs(u-balT)); out.bal = d.length ? 0.15*d.reduce((a,b)=>a+b,0)/d.length : 0; }
@@ -10950,12 +10974,12 @@ function stintPairHTML(run){
   if (!PAIR.a || !R.some(r=>r.id===PAIR.a)) PAIR.a=(R.find(r=>r.laps>=3)||R[0]).id;
   if (!PAIR.b || !R.some(r=>r.id===PAIR.b) || PAIR.b===PAIR.a) PAIR.b=(progBase && progBase!==PAIR.a && R.some(r=>r.id===progBase)) ? progBase : (R.find(r=>r.id!==PAIR.a)||{}).id;
   const a=R.find(r=>r.id===PAIR.a), b=R.find(r=>r.id===PAIR.b); if (!a || !b) return "";
-  const K=tpTempK(run).k, corr=r=>Number.isFinite(r.med)&&Number.isFinite(r.trackT)?r.med-K*(r.trackT-30):r.med, g=(o,p)=>p.split(".").reduce((x,k)=>x==null?null:x[k],o), BT="mid:"+(0.3+(()=>{ try { return balPref(run).total||0; } catch(e){ return 0; } })()).toFixed(2);
+  const K=tpTempK(run).k, corr=r=>Number.isFinite(r.med)&&Number.isFinite(r.trackT)?paceOf(r).t-K*(r.trackT-30):paceOf(r).t, g=(o,p)=>p.split(".").reduce((x,k)=>x==null?null:x[k],o), BT="mid:"+(0.3+(()=>{ try { return balPref(run).total||0; } catch(e){ return 0; } })()).toFixed(2);
   const dt=d=>new Date(d).toLocaleString([], {weekday:"short", day:"2-digit", month:"short", hour:"2-digit", minute:"2-digit"});
   const opt=sel=>R.slice(0,60).map(r=>`<option value="${esc(r.id)}"${r.id===sel?" selected":""}>${esc(dt(r.date))} · ${esc(r.setupName||"setup")} · ${r.laps} laps · ${fmtTime(r.med)}${r.id===progBase?" · programme baseline":""}</option>`).join("");
   // rows: [label, value(rec), decimals, unit, better ("lo" | "hi" | "mid:x" | ""), note]
   const tr=(c,f)=>r=>{ const t=r.tread&&r.tread[c]; return t?`${fmt(t.i,0)} / ${fmt(t.m,0)} / ${fmt(t.o,0)}`:null; };
-  const G=[["Pace and conditions", [["Typical lap (temperature taken out)", corr, 3, "s", "lo", "time"], ["Best lap", r=>r.best, 3, "s", "lo", "time"], ["Lap-to-lap spread", r=>r.sd, 2, "s", "lo"], ["Clean laps", r=>r.laps, 0, ""], ["Track / air temperature", r=>r.trackT, 0, "°C", "", null, r=>r.airT], ["Fuel per lap", r=>r.fuel, 2, "L", "lo"]]],
+  const G=[["Pace and conditions", [["Settled pace (temperature taken out)", corr, 3, "s", "lo", "time"], ["Best lap", r=>r.best, 3, "s", "lo", "time"], ["Lap-to-lap spread", r=>r.sd, 2, "s", "lo"], ["Clean laps", r=>r.laps, 0, ""], ["Track / air temperature", r=>r.trackT, 0, "°C", "", null, r=>r.airT], ["Fuel per lap", r=>r.fuel, 2, "L", "lo"]]],
     ["Balance (+ understeer, − oversteer, degrees)", [["Entry", r=>g(r,"bal.entry"), 2, "°", BT], ["Mid-corner", r=>g(r,"bal.mid"), 2, "°", BT], ["Exit", r=>g(r,"bal.exit"), 2, "°", BT], ["Slow corners", r=>g(r,"bal.slow"), 2, "°", BT], ["Fast corners", r=>g(r,"bal.fast"), 2, "°", BT], ["Slides per lap", r=>r.slides, 1, "", "lo"], ["Kerb slides", r=>g(r,"susp.kerbSlides"), 1, "", "lo"]]],
     ["Aero platform", [["Fast corners: front / rear", r=>g(r,"aero.fcF"), 1, "mm", "", null, r=>g(r,"aero.fcR")], ["Fast corners: rake", r=>g(r,"aero.fcRake"), 1, "mm"], ["Fast corners: time in the rake window", r=>g(r,"aero.fcIn"), 0, "%", "hi"], ["At speed (straights): front / rear", r=>g(r,"aero.fA"), 1, "mm", "", null, r=>g(r,"aero.rA")], ["End of the straight: front / rear", r=>g(r,"aero.topF"), 1, "mm", "", null, r=>g(r,"aero.topR")], ["Braking from top speed: front / rear", r=>g(r,"aero.brkF"), 1, "mm", "", null, r=>g(r,"aero.brkR")], ["Splitter's lowest point", r=>g(r,"aero.splMin"), 1, "mm"], ["Front / rear on the bump rubbers (straights)", r=>g(r,"aero.onF")!=null?g(r,"aero.onF")*100:null, 0, "%", "", null, r=>g(r,"aero.onR")!=null?g(r,"aero.onR")*100:null], ["Top speed", r=>g(r,"aero.vmax"), 1, "km/h", "hi"], ["Drag index", r=>g(r,"aero.drag"), 2, "", "lo"], ["Drag K (power method)", r=>g(r,"drag.K"), 3, "", "lo"]]],
     ["Dampers and track", [["Track roughness", r=>g(r,"susp.rough"), 2, ""], ["Front / rear high-speed damper work", r=>g(r,"susp.F.hs"), 2, "", "", null, r=>g(r,"susp.R.hs")], ["Front / rear damper speed p95 (mm/s)", r=>g(r,"susp.F.p95"), 0, "", "", null, r=>g(r,"susp.R.p95")], ["Front / rear damper work off the kerbs", r=>g(r,"susp.FnoKerb"), 2, "", "", null, r=>g(r,"susp.RnoKerb")], ["Kerbs per lap", r=>g(r,"susp.kerbPerLap"), 1, ""], ["Bottoming (hard laps)", r=>g(r,"susp.bottom"), 0, "", "lo"]]],

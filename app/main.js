@@ -523,7 +523,10 @@ function learnWrite() {
   csvTouched.clear();
 }
 function learnSave() { clearTimeout(learnTimer); learnTimer = setTimeout(() => { learnTimer = null; learnWrite(); }, 800); }
-ipcMain.handle('learn:get', () => learnLoad().stints);
+// each stint goes out with its counted laps in order (seq), so stints driven before it was stored can be judged on settled pace too
+ipcMain.handle('learn:get', () => { const L = learnLoad(), out = {};
+  for (const [id, r] of Object.entries(L.stints)) { const q = (Array.isArray(L.laps[id]) ? L.laps[id] : []).filter((x) => x && x.used && Number.isFinite(x.time)).sort((a, b) => a.lap - b.lap).map((x) => x.time); out[id] = q.length ? Object.assign({}, r, { seq: q }) : r; }
+  return out; });
 ipcMain.handle('learn:put', (_e, rec) => {
   if (!rec || !rec.id) return false; const L = learnLoad(), S = L.stints, old = S[rec.id];
   if (old && old.date && (!rec.date || old.date < rec.date)) rec.date = old.date;   // the same stint seen live and later as a .ibt file: keep the first date
