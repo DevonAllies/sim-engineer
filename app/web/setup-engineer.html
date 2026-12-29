@@ -4128,7 +4128,7 @@ function render(){
   renderNav(); showPanels();
   const badge = k => { const n=AREAS[k]? areaSug(run,k).filter(s=>s.pr>=2).length : 0; return n? ` <span class="badge">${n}</span>` : ""; };
   setTimeout(fillPdfOpen, 0);   // the "open with" choice next to the export button
-  const head = `<section class="readout"><div class="rocar"><b>${run.carName}</b><span>${wi.TrackDisplayName||""} ${typeof wi.TrackConfigName==="string"?wi.TrackConfigName:""} · ${run.sessionType}</span></div>
+  const head = newDataStrip(run) + `<section class="readout"><div class="rocar"><b>${run.carName}</b><span>${wi.TrackDisplayName||""} ${typeof wi.TrackConfigName==="string"?wi.TrackConfigName:""} · ${run.sessionType}</span></div>
     <div class="ro"><span>Best lap</span><b>${fmtTime(A.best.time)}</b></div><div class="ro"><span>Laps used</span><b>${A.rep.length}</b></div>
     <div class="ro"><span>Track</span><b>${String(wi.TrackSurfaceTemp||"?").replace(" C","°C")}</b></div><div class="ro"><span>Air</span><b>${String(wi.TrackAirTemp||"?").replace(" C","°C")}</b></div>
     <div class="roact"><button id="pdfbtn" class="ghost" style="padding:5px 12px">Export PDF report</button><details class="romore"><summary>Options ▾</summary><div>
@@ -4390,6 +4390,7 @@ function homeHTML(run, A){
       return bits.length ? `<p class="summary" style="font-size:14px">Driving: ${bits.join("; ")}. <button class="ghost" data-goto="balance" style="padding:2px 10px">Corner by corner</button></p>` : ""; })()}
     <div class="row" style="margin-top:8px"><button data-goto="changes">See the changes</button></div>
   </section>
+  ${(()=>{ try { return newDataHTML(run); } catch(e){ console.error("newdata", e); return ""; } })()}
   ${(()=>{ try { return statusHTML(run, A); } catch(e){ console.error(e); return ""; } })()}
   <section><div class="areas">${tile("tyres","Tyres")}${tile("aero","Aero & ride height")}${tile("balance","Balance")}${tile("brakes","Brakes")}${tile("dampers","Dampers")}${tile("fuel","Fuel")}</div></section>
   <section><div class="grid">
@@ -8097,6 +8098,41 @@ function learnStyle(car){
   const ok=Object.entries(S).filter(([,v])=>v.n>=2).sort((a,b)=>a[1].gap-b[1].gap);
   return {n:L.length, S, fastest: ok.length>=2 ? ok[0][0] : null};
 }
+// ---------- new data: what a finished stint can be checked against, and whether it really tests something ----------
+const ND_SEEN="se.newdata.seen";
+function newData(run){
+  if (!LEARN || !run || run.team || (run.live && !run.ended) || !run.learnedId) return null;
+  const me=LEARN[run.learnedId]; if (!me || !me.setup) return null;
+  const old=Object.values(LEARN).filter(r=>r.id!==me.id && r.car===me.car && r.track===me.track && !!r.wet===!!me.wet && r.setup && r.date<me.date && r.date>=LEARN_CUTOFF && Number.isFinite(r.med)).sort((a,b)=>b.date-a.date);
+  const need=minLaps(me), rows=old.map(r=>{ const ch=learnDiff(r.setup, me.setup), dT=Number.isFinite(me.trackT)&&Number.isFinite(r.trackT)?me.trackT-r.trackT:null, far=dT!==null&&Math.abs(dT)>8, short=r.laps<minLaps(r)||me.laps<need;
+    return {r, ch, dT, far, short, kind: !ch.length?"same" : short?"short" : ch.length>3?"many" : far?"temp" : "test"}; });
+  const isNew=Date.now()-me.date<24*3600e3 && !Object.values(LEARN).some(r=>r.car===me.car && r.date>me.date);
+  return {me, rows, prev:rows.find(x=>x.r.laps>=minLaps(x.r))||rows[0]||null, isNew, need};
+}
+const ndWhen = d => new Date(d).toLocaleString([], {day:"2-digit", month:"short", hour:"2-digit", minute:"2-digit"});
+// one sentence: what this stint tells you against the one before it
+function ndHead(D){ const p=D.prev, n=D.me.laps, L=n+" clean lap"+(n===1?"":"s"); if (!p) return L+". This is your first stint in this car here, so it's the baseline for the next one.";
+  const w=ndWhen(p.r.date);
+  if (p.kind==="same") return L+" on <b>the same setup as "+w+"</b>, so this adds to your baseline. "+(n>=D.need?"Next: change one thing and drive "+D.need+" or more clean laps.":"It needs "+D.need+" clean laps to count.")+" <span class=\"muted\">Meant to test a change? It wasn't on the car in this run.</span>";
+  const c="<b>"+esc(p.ch.slice(0,3).map(x=>x.txt).join("; "))+(p.ch.length>3?" and "+(p.ch.length-3)+" more":"")+"</b>";
+  return L+". Changed since "+w+": "+c+"."+(p.kind==="short"?" One of the two stints is too short to judge it ("+D.need+" clean laps needed).":p.kind==="many"?" That's too many changes at once to tell which one mattered.":p.kind==="temp"?" The track was "+fmt(Math.abs(p.dT),0)+"°C "+(p.dT>0?"warmer":"cooler")+", too different to credit the change.":" That's a fair test."); }
+function newDataHTML(run){
+  const D=newData(run); if (!D) return ""; if (D.isNew) try { localStorage.setItem(ND_SEEN, D.me.id); } catch(e){}
+  const ord={test:0, same:1, temp:2, many:3, short:4}, R=[...D.rows].sort((a,b)=>(a===D.prev?-1:b===D.prev?1:0) || ord[a.kind]-ord[b.kind] || b.r.date-a.r.date).slice(0,5);
+  const sg=v=>Number.isFinite(v)?`<span class="${v<-0.05?"ok":v>0.05?"warn":""}">${v<=0?"−":"+"}${Math.abs(v).toFixed(2)} s</span>`:"–";
+  const deg=x=>x.dT===null||Math.abs(x.dT)<0.5?"":`, track ${fmt(Math.abs(x.dT),0)}°C ${x.dT>0?"warmer":"cooler"}`;
+  const what={test:x=>"<b class=\"ok\">Fair test</b> of the change"+deg(x), same:x=>"Same setup: more baseline"+deg(x), temp:x=>"Conditions too different"+deg(x), many:x=>x.ch.length+" settings differ: shows which is quicker, not why"+deg(x), short:x=>"Too few clean laps ("+Math.min(x.r.laps,D.me.laps)+")"+deg(x)};
+  return `<section id="newdata"><h2>${D.isNew?"New data: what to compare it with":"What this stint can be compared with"} <small>${esc(D.me.trackName||"")}</small></h2>
+    <p class="summary" data-keep>${ndHead(D)}</p>
+    ${R.length?`<div class="tablewrap"><table style="font-size:13px"><tr><th>Compare with</th><th>Setup</th><th>What's different</th><th>Typical lap</th><th>Best lap</th><th>What it can tell you</th><th></th></tr>
+    ${R.map(x=>`<tr><td style="white-space:nowrap">${ndWhen(x.r.date)}<br><span class="muted">${x.r.laps} laps</span></td><td>${esc(String(x.r.setupName||"–").split(/[\\/]/).pop().replace(/\.sto$/i,""))}</td><td>${x.ch.length?esc(x.ch.slice(0,3).map(c=>c.txt).join("; "))+(x.ch.length>3?` <span class="muted">+${x.ch.length-3} more</span>`:""):'<span class="muted">nothing</span>'}</td><td>${sg(D.me.med-x.r.med)}</td><td>${sg(D.me.best-x.r.best)}</td><td>${what[x.kind](x)}</td><td><button class="ghost" data-cmpwith="${esc(x.r.id)}" style="padding:2px 10px">Compare</button></td></tr>`).join("")}</table></div>
+    <p class="muted" style="font-size:12px;margin:6px 0 0">Lap times: this stint against that one, minus = this one is faster.${D.rows.length>R.length?` ${D.rows.length-R.length} older stint${D.rows.length-R.length>1?"s":""} under Compare stints.`:""}</p>`:""}</section>`; }
+// the same news in one line on the other pages, until you've seen the comparison
+function newDataStrip(run){ if (view==="home") return ""; try { const D=newData(run); if (!D || !D.isNew || localStorage.getItem(ND_SEEN)===D.me.id) return "";
+    return `<div class="sugg p2" id="newdatastrip" style="margin:0 0 10px"><h3 style="margin:0">New data to compare</h3><p style="margin:4px 0 6px">${ndHead(D)}</p><button class="ghost" data-ndgo="1" style="padding:2px 10px">See what to compare it with</button></div>`; } catch(e){ console.error("newdata", e); return ""; } }
+document.addEventListener("click", e=>{ const c=e.target.closest&&e.target.closest("[data-cmpwith],[data-ndgo]"); if (!c) return;
+  if (c.dataset.ndgo){ view="home"; render(); const n=document.querySelector("#newdata"); if (n) n.scrollIntoView(); return; }
+  const run=runs[current]; if (!run || !run.learnedId) return; PAIR={a:run.learnedId, b:c.dataset.cmpwith}; view="compare"; render(); window.scrollTo(0,0); });
 function learnHomeLine(run){
   if (!LEARN || !run.carPath) return "";
   const M=learnModel(run.carPath), list=(M.by[learnTrackOf(run)]||[]); if (!list.length) return "";
