@@ -350,6 +350,7 @@ html.wb .side .tab{font-size:13.5px;padding:7px 10px}
 // limits: adjustment range per setting. dir: -1 where a LOWER number means MORE (more damping, more TC help...).
 // enums: settings that are labels rather than numbers, softest/least first.
 const isDamp = p => p.includes(".dampers.");
+const isSplH = k => k==="centerfrontsplitterheight" || k==="frontsplitterheight";   // renamed by iRacing in late 2026
 const isTC = k => k.startsWith("tcsetting"), isABS = k => k.startsWith("abssetting");
 const PROFILES = {
   acuransxevo22gt3: { name:"Acura NSX GT3 EVO 22", manual:"Acura NSX GT3 EVO user manual",
@@ -1654,7 +1655,7 @@ function suggest(run, A){
   const front=(fn,d)=>pair(fn,"leftfront","rightfront",d), rear=(fn,d)=>pair(fn,"leftrear","rightrear",d);
   // Tech rule: static Center Front Splitter Height must stay >= the minimum (50 mm for the Acura).
   // Lowering the front or raising the rear drops the splitter; scale those ride-height steps so the garage value stays legal.
-  const splE=findSet(run,(p,k)=>k==="centerfrontsplitterheight"), splNow=splE?parseFloat(splE.raw):NaN, splMin=+S.minSplitter||0, fit=A.splFit;
+  const splE=findSet(run,(p,k)=>isSplH(k)), splNow=splE?parseFloat(splE.raw):NaN, splMin=+S.minSplitter||0, fit=A.splFit;
   const rhD = (o, end) => { const v=o.ch.filter(c=>c.d!==undefined && c.e.key.toLowerCase()==="rideheight" && c.e.path.toLowerCase().includes(end)).map(c=>c.d); return v.length? v.reduce((x,y)=>x+y,0)/v.length : 0; };
   const splGuard = o => {
     if (!splE || !splMin || !fit) return;
@@ -4585,7 +4586,7 @@ function optimalRake(run, A, S){
   const inF=W?f0>=W.df.f[0]-0.25&&f0<=W.df.f[1]+0.25:Math.abs(f0-fT)<=S.rhTol, inR=W?r0>=W.df.r[0]-0.25&&r0<=W.df.r[1]+0.25:Math.abs(r0-rT)<=S.rhTol;
   // balance now vs at the target, and the wing that would hold today's balance (iRacing: 1° of wing ≈ 1.5 mm lower front ≈ 3 mm higher rear)
   // splitter rule: the garage splitter height moves with the static heights (fitted on this run)
-  const spl=findSet(run,(p,k)=>k==="centerfrontsplitterheight"), splNow=spl?parseFloat(spl.raw):NaN, fit=A.splFit||{a:1.32,b:-0.24}, splMin=+S.minSplitter||0;
+  const spl=findSet(run,(p,k)=>isSplH(k)), splNow=spl?parseFloat(spl.raw):NaN, fit=A.splFit||{a:1.32,b:-0.24}, splMin=+S.minSplitter||0;
   const dF=fT-f0, dR=rT-r0, splAfter=Number.isFinite(splNow)?splNow+fit.a*dF+fit.b*dR:NaN, splOK=!splMin||!Number.isFinite(splAfter)||splAfter>=splMin-1e-6;
   // if the front can't go that low legally: keep the front, set the rear for the target rake (inside the rear window)
   const altR = W ? Math.min(W.df.r[1], Math.max(W.df.r[0], f0+rakeT)) : f0+rakeT, altSpl=Number.isFinite(splNow)?splNow+fit.b*(altR-r0):NaN;
@@ -4623,7 +4624,7 @@ function rhcCalc(run, A, S, dF, dR, dW){
   // aero balance: the map at the new heights, with the wing counted as iRacing's rule of thumb (1° ≈ the front 1.5 mm higher)
   const kF=Math.abs(bal(R.bal(f0-0.5,r0))-bal(R.bal(f0+0.5,r0))), perDeg=Number.isFinite(kF) && kF>0.01 ? 1.5*kF : 0.3;
   const b0=bal(R.bal(f0,r0)), b1=bal(R.bal(fA, rA)) - perDeg*dW;
-  const spl=findSet(run,(p,k)=>k==="centerfrontsplitterheight"), splNow=spl?parseFloat(spl.raw):NaN, fit=A.splFit||{a:1.32,b:-0.24}, splMin=+S.minSplitter||0, splAfter=Number.isFinite(splNow)?splNow+fit.a*dF+fit.b*dR:NaN;
+  const spl=findSet(run,(p,k)=>isSplH(k)), splNow=spl?parseFloat(spl.raw):NaN, fit=A.splFit||{a:1.32,b:-0.24}, splMin=+S.minSplitter||0, splAfter=Number.isFinite(splNow)?splNow+fit.a*dF+fit.b*dR:NaN;
   const minFS=+S.minFrontStatic||0, sF1=sF0+dF, sR1=sR0+dR;
   const inW=(v,a)=>W && v>=a[0]-0.25 && v<=a[1]+0.25;
   return {W, sF0, sR0, sF1, sR1, f0, r0, fA, rA, rake0:r0-f0, rake1:rA-fA, w0, w1:w0+dW, b0, b1, sqR, WK, onRub:!!(M && M.R && M.R.on), splNow, splAfter, splMin, splOK:!splMin||!Number.isFinite(splAfter)||splAfter>=splMin-1e-6, minFS, fsOK:!minFS||!(sF1<minFS-0.05), inF:inW(fA,W?W.df.f:[0,0]), inR:inW(rA,W?W.df.r:[0,0])}; }
@@ -4816,7 +4817,7 @@ function frontFixHTML(run, A, S, FC){
   const f0=median(FC.map(c=>c.F)), r0=median(FC.map(c=>c.R)), M=rhModel(run,A), opts=[], mm=v=>fmt(v,1);
   const spE=SET.spring(run,"front"), kF=spE?parseFloat(spE.raw):NaN, rhs=c=>run.setupFlat.filter(e=>new RegExp("(Left|Right)"+c+"\\.RideHeight$").test(e.path)).map(e=>learnNum(e.raw)).filter(Number.isFinite), sF0=mean(rhs("Front"));
   const dSq=k2=>{ if (M && M.F) return M.F.squash(1,k2,M.F.g)-M.F.now; return Number.isFinite(sF0) ? (sF0-f0)*(kF/k2-1) : NaN; };
-  const spl=findSet(run,(p,k)=>k==="centerfrontsplitterheight"), splNow=spl?parseFloat(spl.raw):NaN, fit=A.splFit||{a:1.32,b:-0.24}, splMin=+S.minSplitter||0, minFS=+S.minFrontStatic||0;
+  const spl=findSet(run,(p,k)=>isSplH(k)), splNow=spl?parseFloat(spl.raw):NaN, fit=A.splFit||{a:1.32,b:-0.24}, splMin=+S.minSplitter||0, minFS=+S.minFrontStatic||0;
   const add=(what,dF,dR,note)=>opts.push({what, F:f0+dF, R:r0+dR, note});
   if (Number.isFinite(kF) && !frontPlatform(run,A,S)) for (const k2 of [kF-30, kF-60].filter(k=>k>0)){ const d=dSq(k2); if (Number.isFinite(d)) add(`Front springs ${fmt(kF,0)} → ${fmt(k2,0)} N/mm`, -d, 0, "softer: the front sinks more at speed, the static height stays. Less front support: more roll and dive, and your spring sweep preferred stiffer. Worth one test step."); }
   { const FP0=frontPlatform(run,A,S); if (FP0 && FP0.atMin) opts.push({what:"Front springs softer", F:NaN, R:NaN, note:`not possible: already at the garage's softest (${fmt(FP0.kMin,0)} N/mm)`}); }
@@ -5381,7 +5382,7 @@ function aeroOptions(run, A, S){
   const balFit = bp.length>=4 && vary(bp) ? fitLS(bp.map(p=>[p.w,p.rA-p.fA]), bp.map(p=>p.fpct)) : null;
   const dfAt=(w,f,r)=>dfFit[0]+dfFit[1]*w+dfFit[2]*f+dfFit[3]*(r-f), df0 = dfFit ? dfAt(w0,f0,r0) : 1;
   const calc=findSet(run,(p,k)=>/aerobalancecalc|aerocalculator/.test(p) && (k==="frontdownforce"||k==="aerobalance")), b0 = calc ? parseFloat(calc.raw) : NaN;
-  const L=limitsFor(run,wE)||{}, spl=findSet(run,(p,k)=>k==="centerfrontsplitterheight"), splNow=spl?parseFloat(spl.raw):NaN, fit=A.splFit, splMin=+S.minSplitter||0;
+  const L=limitsFor(run,wE)||{}, spl=findSet(run,(p,k)=>isSplH(k)), splNow=spl?parseFloat(spl.raw):NaN, fit=A.splFit, splMin=+S.minSplitter||0;
   let wMin=Number.isFinite(L.min)?L.min:Math.max(0,w0-4), wMax=Number.isFinite(L.max)?L.max:w0+4;
   { const lo=wings.length?wings[0]:w0, hi=wings.length?wings[wings.length-1]:w0; wMin=Math.max(wMin, lo-2); wMax=Math.min(wMax, hi+2); }   // always stay within 2 steps of the wings you've actually run
   const evalc=(w,f,r)=>{
@@ -5459,7 +5460,7 @@ function aeroOptionsHTML(run, A, S){
     if (dr<-S.rhTol) todo.push(`<b>Raise the rear</b> by about ${fmt(-dr,0)} mm at speed (more rake: ${fmt(rake,0)} mm now, ${fmt(rakeT,0)} mm at the targets). Do it in steps of 2–3 mm per run with the rear perch offsets${profileOf(run).springsKeepRH?" or a step stiffer rear springs":""}; more rake moves the aero balance forward, so the rear may need a click more wing.`);
     if (dr>S.rhTol) todo.push(`<b>Lower the rear</b> by about ${fmt(dr,0)} mm at speed (rake ${fmt(rake,0)} mm vs ${fmt(rakeT,0)} mm at the targets).`);
     if (df>S.rhTol){ let how="";
-      try { const spl=findSet(run,(p,k)=>k==="centerfrontsplitterheight"), splNow=spl?parseFloat(spl.raw):NaN, fit=A.splFit||{a:1.32,b:-0.24}, rhs=run.setupFlat.filter(e=>/(Left|Right)Front.RideHeight$/.test(e.path)).map(e=>learnNum(e.raw)).filter(Number.isFinite), sF0=rhs.length?mean(rhs):NaN;
+      try { const spl=findSet(run,(p,k)=>isSplH(k)), splNow=spl?parseFloat(spl.raw):NaN, fit=A.splFit||{a:1.32,b:-0.24}, rhs=run.setupFlat.filter(e=>/(Left|Right)Front.RideHeight$/.test(e.path)).map(e=>learnNum(e.raw)).filter(Number.isFinite), sF0=rhs.length?mean(rhs):NaN;
         const room = S.minSplitter && Number.isFinite(splNow) ? Math.max(0,(splNow-S.minSplitter)/fit.a) : (+S.minFrontStatic && Number.isFinite(sF0) ? Math.max(0, sF0-S.minFrontStatic) : NaN);
         const parts=[];
         const lim=S.minSplitter?`the splitter's ${S.minSplitter} mm minimum`:"the tech minimum", stat=Number.isFinite(room)?Math.min(room,df):0, rest=df-stat;
@@ -5886,7 +5887,7 @@ function changesHTML(run, A){
   const order = run.setupFlat.map(e=>e.path);
   items.sort((a,b)=>order.indexOf(a.e.path)-order.indexOf(b.e.path));
   // predicted garage splitter height after all selected ride-height changes
-  const splE=findSet(run,(p,k)=>k==="centerfrontsplitterheight"), splMin=+S.minSplitter||0;
+  const splE=findSet(run,(p,k)=>isSplH(k)), splMin=+S.minSplitter||0;
   let splCard="";
   if (splE && A.splFit){
     const rhd = end => { const v=items.filter(p=>p.e.key.toLowerCase()==="rideheight" && p.e.path.toLowerCase().includes(end)).map(p=>parseFloat(p.to)-parseFloat(p.e.raw));
@@ -5924,7 +5925,7 @@ function changesHTML(run, A){
     const calcNote = g.name==="AeroBalanceCalc" && A.rh ? `<div class="calcnote">Manual: type your telemetry ride heights in here. Front RH at speed <b>${fmt(A.rh.front,0)} mm</b>, rear RH at speed <b>${fmt(A.rh.rear,0)} mm</b>. The calculator is reference only.</div>` : "";
     return h+`<div class="gcard ${n?"has":""}"><div class="gtitle">${pretty(g.name)}${n?` <span class="badge">${n}</span>`:""}</div>
       <table>${g.rows.map(e=>{ const p=plan.get(e.path);
-        const isSpl = e.key==="CenterFrontSplitterHeight" && run.splPred!=null;
+        const isSpl = isSplH(e.key.toLowerCase()) && run.splPred!=null;
         return `<tr class="${p||isSpl?"chg":""}"><td>${pretty(e.key)}${isSpl?" <span class='tag'>result</span>":""}</td><td>${p?`<span class="old">${esc(e.raw.trim())}</span> <span class="new">${esc(p.to)}</span>`
           : isSpl?`<span class="old">${esc(e.raw.trim())}</span> <span class="new" style="${run.splPred<(+S.minSplitter||0)-0.05?"color:var(--bad)":""}">≈${fmt(run.splPred)} mm</span>`:esc(e.raw.trim())}</td></tr>`; }).join("")}</table>${calcNote}</div>`;
   }).join("");
@@ -7886,10 +7887,18 @@ function learnDiff(sa, sb){
   }
   const all = Object.values(g).map(x=>{ const pos=x.d.every(v=>v>0), neg=x.d.every(v=>v<0); const dir=pos?1:neg?-1:0;
     return {k:x.n+"|"+dir, n:x.n, dir, label:x.label, txt:`${x.label} ${x.from} → ${x.to}`}; }).filter(c=>c.dir!==0);
-  // values the garage works out from other settings (static ride height, splitter height, weight split) move whenever
-  // springs, perches, camber or toe change: they only count as a change when nothing else changed
-  const derived = c => /(^|\.)(RideHeight|CenterFrontSplitterHeight|FWtdist|CrossWeight|NoseWeight)$/i.test(c.n);
-  const real = all.filter(c=>!derived(c));
+  // values the garage works out from other settings (splitter height, weight split) only count when nothing else changed.
+  // A static ride height that moved 1 mm or more is a change of its own unless a spring (or pushrod) on that axle moved it;
+  // the perch offsets or torsion bar turns used to set it are the same change, not a second one
+  const derived = c => /(^|\.)(RideHeight|(?:Center)?FrontSplitterHeight|FWtdist|CrossWeight|NoseWeight)$/i.test(c.n);
+  const axOf = n => (n.match(/(?:^|\.)(Front|Rear)\./)||[])[1], own=new Set();
+  for (const c of all) if (/(^|\.)RideHeight$/i.test(c.n)){ const ax=axOf(c.n);
+    if (ax && Math.abs(mean(g[c.n].d))>=1 && !all.some(x=>axOf(x.n)===ax && /(SpringRate|TorsionBar(OD|Size)|Heave(Rate|Spring|SpringRate|PerchOffset)|Third(SpringRate|PerchOffset)|Pushrod[A-Za-z]*)$/i.test(x.n) && !/^Dampers/i.test(x.n))) own.add(ax); }
+  // moving the ride height nudges that axle's camber, toe and bump rubber gap readings too (about 0.1° / 0.1 mm / 1 mm per mm in
+  // your setups): moves that small are part of the ride height change
+  const follows = c => { const ax=axOf(c.n); if (!own.has(ax)) return false; const rh=all.find(x=>/(^|\.)RideHeight$/i.test(x.n) && axOf(x.n)===ax), R=mean(g[rh.n].d), d=mean(g[c.n].d), lim=0.05*Math.abs(R)+0.06;
+    return /(Camber|ToeIn)$/i.test(c.n) ? Math.abs(d)<=lim : /BumpRubberGap$/i.test(c.n) ? d*R>0 && Math.abs(d)<=Math.abs(R)+0.6 : false; };
+  const real = all.filter(c=> follows(c) ? false : /(^|\.)RideHeight$/i.test(c.n) ? own.has(axOf(c.n)) : /(SpringPerchOffset|TorsionBarTurns)$/i.test(c.n) && own.has(axOf(c.n)) ? false : !derived(c));
   return real.length ? real : all;
 }
 const dBal = (a,b,k) => (a.bal&&b.bal&&a.bal[k]!=null&&b.bal[k]!=null) ? b.bal[k]-a.bal[k] : null;
@@ -8061,7 +8070,7 @@ function guardSug(run, A, sug){
   // a track minimum (Nordschleife 70 mm): any option that takes a static ride height or the splitter under it is off the table
   if (minRH) for (const s of sug) for (const o of s.opts||[]){ if (o.limit) continue;
     for (const c of o.ch||[]){ if (!c.res || c.res.same) continue; const k=c.e.key.toLowerCase(), to=parseFloat(c.res.raw);
-      if ((k==="rideheight" || k==="centerfrontsplitterheight") && Number.isFinite(to) && to<minRH-0.05){ o.limit=true; o.label+=` (not allowed here: ${minRH} mm minimum)`; break; } } }
+      if ((k==="rideheight" || isSplH(k)) && Number.isFinite(to) && to<minRH-0.05){ o.limit=true; o.label+=` (not allowed here: ${minRH} mm minimum)`; break; } } }
   // balance (and the anti-roll bars, which follow from it) only after 5 clean laps on this setup
   if (!balanceReady(run, A)) for (let i=sug.length-1;i>=0;i--) if (sug[i].area==="Balance") sug.splice(i,1);
   for (const s of sug){ if (s.area==="Fuel" || s.area==="Qualifying") continue;
@@ -9391,7 +9400,7 @@ const SM_CACHE={};
 const SM_PRIOR=[   // physics as the starting point (degrees of understeer per click): it's overruled as your stints come in
   [/(^|\.)(Front[A-Za-z]*\.(Arb|ArbBlades|ArbSetting|ArbSize|AntiRollBar)|FrontBrakes\.Arb[A-Za-z]*)$/i, {entry:0.25, mid:0.3, exit:0.1}],
   [/(^|\.)Rear[A-Za-z]*\.(Arb|ArbBlades|ArbSetting|ArbSize|AntiRollBar)$/i, {entry:-0.1, mid:-0.3, exit:-0.3}]];
-const SM_DERIVED=/(^|\.)(CenterFrontSplitterHeight|FWtdist|CrossWeight|NoseWeight|CornerWeight|LastHotPressure|LastTempsOMI|LastTempsIMO|TreadRemaining|SpringPerchOffset|TorsionBarTurns|HeaveSpringGap|ThirdSpringGap|BumpRubberGap|ShockDefl[A-Za-z]*|LastHotPressure)$/i;
+const SM_DERIVED=/(^|\.)((?:Center)?FrontSplitterHeight|FWtdist|CrossWeight|NoseWeight|CornerWeight|LastHotPressure|LastTempsOMI|LastTempsIMO|TreadRemaining|SpringPerchOffset|TorsionBarTurns|HeaveSpringGap|ThirdSpringGap|BumpRubberGap|ShockDefl[A-Za-z]*|LastHotPressure)$/i;
 function smVals(setup){ const o={}; for (const [p,raw] of Object.entries(setup||{})){ const v=learnNum(raw); if (!Number.isFinite(v)) continue; const k=learnNorm(p); if (SM_DERIVED.test(k)) continue; (o[k]=o[k]||[]).push(v); } for (const k in o) o[k]=mean(o[k]); return o; }
 function setupModel(car){
   const ck=car+"|"+LEARN_VER; if (SM_CACHE[ck]!==undefined) return SM_CACHE[ck];
