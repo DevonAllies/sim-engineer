@@ -1518,6 +1518,132 @@ function trackType(A){
   const kindTxt = kind==="fast" ? "mostly fast corners" : kind==="slow" ? "mostly slow corners" : "a mix of fast and slow corners";
   return {surf, kind, kindTxt, sd:s.vertSd, sh:s.p90, mix:`${Math.round(s.fastShare*100)}% of hard cornering above 175 km/h, ${Math.round(s.slowShare*100)}% below 125 km/h`};
 }
+// ---------- Yuri's baseline: a GT3 driver's starting-point rules, checked against this setup and this stint ----------
+// state: ok (followed) · off (not followed, with a change where one is safe) · data (your own data says otherwise, and wins) · na (can't be checked)
+const yuriDry = run => { try { return !wetOf(run).wet; } catch(e){ return true; } };
+const YURI_STATE = {ok:["Following","var(--good,#3fb950)"], off:["Not following","var(--warn,#d29922)"], data:["Go by your data","var(--accent,#58a6ff)"], na:["Can't check","var(--muted,#8b949e)"]};
+const isGT3 = run => /gt3/i.test(run.carPath||"");
+function yuriChecks(run, A, S){
+  const out=[], P=profileOf(run), M=RACE_MODES[RACE.type], endu=RACE.type==="endurance";
+  const num=e=>e?learnNum(e.raw):NaN, one=(e,d)=>e&&d?[{e,d}]:[], two=(fn,a,b,d)=>[...one(fn(run,a),d),...one(fn(run,b),d)];
+  const front=(fn,d)=>two(fn,"leftfront","rightfront",d), rear=(fn,d)=>two(fn,"leftrear","rightrear",d);
+  const row=(n,tip,state,now,sug)=>out.push({n,tip,state,now,sug});
+  const med=x=>x&&x.n>60?x.med:NaN, fast=med(A.highSpeed), slow=med(A.lowSpeed), exit=med(A.exit), mid=med(A.mid);
+  const looseExit=(A.osExit||0)>M.osLim, pushExit=exit>mid+1.2, looseEntry=(A.osEntry||0)>M.osLim, tt=trackType(A);
+  // where a setting sits in its range, 0 softest / lowest .. 1 stiffest / highest; null when the garage range isn't known
+  const frac=e=>{ if (!e) return null; const en=enumFor(run,e); if (en){ const i=en.values.indexOf(e.raw.trim()); return i<0?null:i/(en.values.length-1); }
+    const L=limitsFor(run,e), n=numParts(e.raw); return L&&n&&L.max<400&&L.max>L.min ? (n.v-L.min)/(L.max-L.min) : null; };
+  // tyre pressure
+  { const cs=["leftfront","rightfront","leftrear","rightrear"].map(c=>SET.press(run,c)).filter(Boolean), v=cs.map(num), minP=+S.minPress||0, tip="Always leave it at the minimum.";
+    if (!cs.length || !minP) row("Tyre pressure",tip,"na","No starting pressure or garage minimum for this car.");
+    else { const now=v.every(x=>x===v[0])?v[0]+" kPa":Math.min(...v)+"–"+Math.max(...v)+" kPa", hi=cs.filter(e=>num(e)>minP+0.5);
+      let BP=null; try { const t=tyreModelOf(run,A,S); BP=t&&t.best; } catch(e){}
+      const pick=BP?Object.values(BP.ax).map(a=>a.pick&&a.pick.p).filter(Number.isFinite):[], more=pick.length&&Math.max(...pick)>minP+0.5;
+      const ax=[["fronts",["LF","RF"]],["rears",["LR","RR"]]].map(([n,cs])=>{ const h=cs.map(c=>A.tires[c]&&A.tires[c].press).filter(Number.isFinite); return [n,h.length?mean(h):NaN]; }).filter(([,h])=>h<+S.hotMin-0.5);
+      const lowHot=ax.length ? " Hot, the "+ax.map(([n,h])=>n+" reach "+fmt(h,0)).join(" and the ")+" kPa, under the "+S.hotMin+"–"+S.hotMax+" kPa window." : "";
+      if (!hi.length && lowHot) row("Tyre pressure",tip,"data",now+", the minimum."+lowHot);
+      else if (endu) row("Tyre pressure",tip,hi.length?"data":"ok",hi.length?now+". For an endurance race the app aims for the "+S.hotMin+"–"+S.hotMax+" kPa hot window instead, so the tyres last the stint.":now+", the minimum. Over a long stint, check it still reaches the "+S.hotMin+"–"+S.hotMax+" kPa hot window.");
+      else if (!hi.length) row("Tyre pressure",tip,more?"data":"ok",now+(more?", the minimum, but the tyre model picks up to "+Math.max(...pick)+" kPa from your tyre temperatures.":", the minimum."));
+      else if (more) row("Tyre pressure",tip,"data",now+". The tyre model picks up to "+Math.max(...pick)+" kPa from your tyre temperatures, so the app follows that.");
+      else row("Tyre pressure",tip,"off",now+"; the minimum is "+minP+" kPa.",{area:"Tyres", title:"starting pressures down to the "+minP+" kPa minimum",
+        opts:[["Starting pressures → "+minP+" kPa",hi.map(e=>({e,set:minP+" kPa"}))]], why:"Higher pressure costs grip, and nothing in this stint's tyre data asks for more."}); } }
+  // rake
+  { const tip="Front as low as the splitter allows; raise the rear for more front downforce. Reset toe and camber after.";
+    const f=A.rh&&A.rh.front, r=A.rh&&A.rh.rear, spl=A.rh?A.rh.splMin:NaN;
+    if (!Number.isFinite(f)) row("Rake (ride height)",tip,"na","No ride heights in this recording.");
+    else { const now="At speed "+fmt(f,1)+" / "+fmt(r,1)+" mm"+(Number.isFinite(spl)?", splitter down to "+fmt(spl,1)+" mm":"");
+      const T=+S.frontRH||0, tol=+S.rhTol||2.5, scrape=(A.rh.splLow||0)>0.4;
+      if (scrape) row("Rake (ride height)",tip,"data",now+". The splitter is already touching, so the front shouldn't go lower.");
+      else if (+S.minRH) row("Rake (ride height)",tip,"data",now+". This track has a "+S.minRH+" mm minimum, so the front can't simply go low.");
+      else if (fast>US_PUSH && !(+S.rearRH && r>+S.rearRH+tol)) row("Rake (ride height)",tip,"off",now+". The car pushes in fast corners ("+fmt(fast,1)+"°).",
+        {area:"Aero platform", title:"rear ride height +1 mm", opts:[["Rear ride height +1 mm",rear(SET.rh,1)]], why:"The car pushes in fast corners. A higher rear moves downforce to the front."});
+      else if (fast<US_LOOSE && !(+S.rearRH && r<+S.rearRH-tol)) row("Rake (ride height)",tip,"off",now+". The car is loose in fast corners ("+fmt(fast,1)+"°).",
+        {area:"Aero platform", title:"rear ride height −1 mm", opts:[["Rear ride height −1 mm",rear(SET.rh,-1)]], why:"The car is loose in fast corners. A lower rear moves downforce to the back."});
+      else if (T && +S.rearRH && r<+S.rearRH-tol) row("Rake (ride height)",tip,"off",now+". The rear is below this car's "+S.rearRH+" mm target; the Aero platform suggestion covers it.");
+      else if (T) row("Rake (ride height)",tip,f>T+tol?"off":"ok",now+". "+(f>T+tol?"The front is above this car's "+T+" mm target.":"The front is at or below this car's "+T+" mm target, so lower isn't better."),
+        f>T+tol?{area:"Aero platform", title:"front ride height −1 mm", opts:[["Front ride height −1 mm",front(SET.rh,-1)]], why:"The front runs higher at speed than the height where this car makes the most downforce."}:null);
+      else if (Number.isFinite(spl) && spl>8 && fast>US_LOOSE) row("Rake (ride height)",tip,"off",now+". There's room under the splitter.",
+        {area:"Aero platform", title:"front ride height −1 mm", opts:[["Front ride height −1 mm",front(SET.rh,-1)]], why:"The splitter never gets close to the ground and the car isn't loose in fast corners, so the front has room to come down."});
+      else if (!Number.isFinite(spl)) row("Rake (ride height)",tip,"na",now+". No splitter height in this recording, so the room left isn't known.");
+      else row("Rake (ride height)",tip,"ok",now+(fast<=US_LOOSE?". The car is already loose in fast corners, so more rake would make it worse.":", little room left.")); } }
+  // anti-roll bars
+  { const tip="Front bar up = understeer, rear bar up = oversteer. Stiffer on fast tracks, softer on slow ones.";
+    const fa=SET.frontArb(run), ra=SET.rearArb(run), a=frac(fa), b=frac(ra);
+    if (!fa || !ra) row("Anti-roll bars",tip,"na","This setup doesn't show both bars.");
+    else { const now="Front "+esc(fa.raw.trim())+", rear "+esc(ra.raw.trim());
+      if (a===null || b===null) row("Anti-roll bars",tip,"na",now+". The garage range for this car isn't in the app, so soft or stiff can't be judged.");
+      else if (!tt || tt.kind==="mixed") row("Anti-roll bars",tip,"ok",now+(tt?". This track has "+tt.kindTxt+", so neither end is favoured.":". Not enough cornering data to class the track."));
+      else { const m=(a+b)/2, up=tt.kind==="fast"&&m<0.4, dn=tt.kind==="slow"&&m>0.6;
+        row("Anti-roll bars",tip,up||dn?"off":"ok",now+". This track is "+tt.kindTxt+(up?", and both bars are on the soft side.":dn?", and both bars are on the stiff side.":"."),
+          up||dn?{area:"Balance", title:"both anti-roll bars one step "+(up?"stiffer":"softer"), opts:[["Front + rear ARB "+(up?"+1":"−1"),[...one(fa,up?1:-1),...one(ra,up?1:-1)]]], why:"The track is "+tt.kindTxt+". Moving both bars together keeps the balance about the same."}:null); } } }
+  // springs
+  { const tip="Lower end, front and rear close together. Rear softer for traction, stiffer if it pushes on power.";
+    const sf=num(SET.spring(run,"leftfront")), sr=num(SET.spring(run,"leftrear")), L=limitsFor(run,SET.spring(run,"leftfront")||{path:"",key:""});
+    if (!Number.isFinite(sf) || !Number.isFinite(sr)) row("Springs",tip,"na","No spring rates in this setup.");
+    else { const now="Front "+sf+", rear "+sr+" N/mm"+(L&&L.max<400?" (front range "+L.min+"–"+L.max+")":"");
+      if (looseExit && sr>=sf) row("Springs",tip,"off",now+". The rear slides on power and its springs aren't softer than the front.",
+        {area:"Corner exit", title:"rear springs one step softer for traction", opts:[["Rear springs −1 step",rear(SET.spring,-20)]], why:"The rear slides on the throttle ("+fmt(A.osExit,1)+" slides a lap). Softer rear springs help it put the power down."+(P.springsKeepRH?"":" Reset the perch offsets so the ride height stays where it was.")});
+      else if (pushExit && sr<=sf) row("Springs",tip,"off",now+". The car pushes on power and the rear isn't stiffer than the front.",
+        {area:"Corner exit", title:"rear springs one step stiffer", opts:[["Rear springs +1 step",rear(SET.spring,20)]], why:"The car pushes wide on the throttle ("+fmt(exit,1)+"° against "+fmt(mid,1)+"° mid-corner). Stiffer rear springs move the balance forward."+(P.springsKeepRH?"":" Reset the perch offsets so the ride height stays where it was.")});
+      else if (Math.abs(sf-sr)>0.25*Math.max(sf,sr)) row("Springs",tip,"data",now+". They're further apart than the tip suggests, but exit balance doesn't ask for a change.");
+      else row("Springs",tip,"ok",now+". Exit balance doesn't ask for a change."); } }
+  // ABS / TC
+  { const tip="Personal preference. ABS and TC around the middle of the range to start.", bits=[], ch=[]; let known=0;
+    for (const [n,e] of [["ABS",SET.abs(run)],["TC",SET.tc(run)]]){ if (!e) continue; const f=frac(e); bits.push(n+" "+esc(e.raw.trim().replace(/\s*\((ABS|TC)\)/,""))+(f===null?" (range not known)":f<0||f>1?" (outside the dry maps)":"")); if (f===null) continue; known++;
+      if (f>=0 && f<=1 && (f<0.2 || f>0.8)) ch.push([n+" one step toward the middle", one(e,(f<0.5?1:-1)*dirFor(run,e))]); }
+    if (!bits.length) row("Brakes, ABS and TC",tip,"na","No ABS or TC setting in this setup.");
+    else row("Brakes, ABS and TC",tip,!known?"na":ch.length?"off":"ok",bits.join(", ")+(ch.length?". At the end of the range; fine if you prefer it.":"."),
+      ch.length?{area:"Brakes", title:ch.map(c=>c[0]).join(", "), opts:ch, why:"Only a starting point: if you're comfortable and the car isn't sliding or locking, leave it."}:null); }
+  // bump rubbers
+  { const tip="Balance it: too little or too much gap both cost grip.", g=c=>num(SET.bump(run,c)), B=A.bump||{}, on=(cs,k)=>{ const v=cs.map(c=>B[c]&&B[c][k]).filter(Number.isFinite); return v.length?mean(v):NaN; };
+    const gf=g("leftfront"), gr=g("leftrear"), cf=on(["LF","RF"],"corner"), cr=on(["LR","RR"],"corner"), scrape=A.rh&&(A.rh.splLow||0)>0.4;
+    if (!Number.isFinite(gf)) row("Bump rubber gap",tip,"na","No bump rubber gap in this setup.");
+    else if (!Number.isFinite(cf)&&!Number.isFinite(cr)) row("Bump rubber gap",tip,"na","Front "+gf+", rear "+gr+" mm. No contact data in this recording.");
+    else { const now="Front "+gf+", rear "+gr+" mm. In the corners the front is on its rubbers "+Math.round((cf||0)*100)+"% of the time, the rear "+Math.round((cr||0)*100)+"%.";
+      const f=cf>0.5&&!scrape&&slow>US_PUSH, r=cr>0.5&&(slow<US_LOOSE||looseExit);
+      if (scrape) row("Bump rubber gap",tip,"off",now+" The splitter touches the ground: too much front travel.",{area:"Aero platform", title:"front bump rubber gap −2 mm", opts:[["Front bump rubber gap −2 mm",front(SET.bump,-2)]], why:"The front drops far enough for the splitter to touch. A smaller gap catches it earlier."});
+      else if (f||r) row("Bump rubber gap",tip,"off",now+" That end goes stiff and loses grip.",{area:"Balance", title:(f?"front":"rear")+" bump rubber gap +1 mm", opts:[[(f?"Front":"Rear")+" bump rubber gap +1 mm",(f?front:rear)(SET.bump,1)]], why:"The "+(f?"front":"rear")+" rests on its rubbers through the corners and that end is short of grip. A little more gap gives it some movement back."});
+      else row("Bump rubber gap",tip,"ok",now); } }
+  // rear wing
+  { const tip="Full wing on twisty tracks, less for long straights. Le Mans: 2–3 clicks above minimum.", w=SET.wing(run), v=num(w), tr=trimFor(run,A.vmax), trim=tr.table||tr.speed, T=P.wingTarget, wb=P.wingBal||{f:1,r:2};
+    const lm=/le ?mans|24 heures/i.test(((run.info.WeekendInfo||{}).TrackDisplayName||""));
+    if (!w || !Number.isFinite(v)) row("Rear wing",tip,"na","No readable wing setting in this setup.");
+    else { const now="Wing "+esc(w.raw.trim())+"; "+(tr.table?"iRacing lists this track as "+trim.toLowerCase()+" downforce":"top speed "+fmt(A.vmax,0)+" km/h");
+      if (!T) row("Rear wing",tip,"na",now+". This car's wing range isn't in the app.");
+      else if (/^High$/.test(trim) && v<T) row("Rear wing",tip,"off",now+". Most downforce is at wing "+T+".",{area:"Aero trim", title:"wing +1 for this track", opts:[["Wing +1 and front RH −"+wb.f+" mm",[...one(w,1),...front(SET.rh,-wb.f)]],["Wing +1 and rear RH +"+wb.r+" mm",[...one(w,1),...rear(SET.rh,wb.r)]]], why:"A high-downforce track, and the wing is below this car's most-downforce setting. The ride height change keeps the balance."});
+      else if ((lm || trim==="Low") && v>=T) row("Rear wing",tip,"off",now+". That's the full-downforce setting on a track with long straights.",{area:"Aero trim", title:"wing −1 for the straights", opts:[["Wing −1 and front RH +"+wb.f+" mm",[...one(w,-1),...front(SET.rh,wb.f)]],["Wing −1 and rear RH −"+wb.r+" mm",[...one(w,-1),...rear(SET.rh,-wb.r)]]], why:"Less wing is faster on the long straights. The ride height change keeps the balance. Only worth it if the car feels safe in fast corners."});
+      else row("Rear wing",tip,"ok",now+"."); } }
+  // diff preload
+  { const tip="More = steadier on entry, less traction on power. Less = more rotation on entry.", e=SET.preload(run);
+    if (!e) row("Diff preload",tip,"na","No diff preload in this setup.");
+    else { const why=looseEntry&&looseExit?"The rear slides on entry and on power, which ask for opposite changes, so use another setting first.":looseEntry?"The rear slides on entry: more preload is the direction.":looseExit?"The rear slides on power: less preload is the direction.":"";
+      row("Diff preload",tip,looseEntry&&looseExit?"data":why?"off":"ok",esc(e.raw.trim())+". "+(why||"No entry or power slides that ask for a change."),
+        why&&!(looseEntry&&looseExit)?{area:looseEntry?"Corner entry":"Corner exit", title:"diff preload "+(looseEntry?"+10":"−10")+" Nm", opts:[["Diff preload "+(looseEntry?"+10":"−10")+" Nm",one(e,looseEntry?10:-10)]], why}:null); } }
+  { const tip="Close to neutral keeps the car straight and stable on the brakes; front toe-out helps it turn in.", e=SET.ftoe(run), v=num(e), ent=med(A.entry), pushIn=ent>mid+1.2;
+    if (!e || !Number.isFinite(v)) row("Toe",tip,"na","No front toe in this setup.");
+    else { const now="Front "+esc(e.raw.trim())+" ("+(v<0?"toe-out":v>0?"toe-in":"neutral")+")", unit=/mm/i.test(e.raw);
+      if (unit && looseEntry && v<0) row("Toe",tip,"off",now+". The rear steps out on entry, so less toe-out is the direction.",{area:"Corner entry", title:"less front toe-out", opts:[["Front toe toward neutral",one(e,Math.min(0.5,-v))]], why:"The car is nervous on entry. Less front toe-out calms it on the brakes and on turn-in."});
+      else if (unit && pushIn && v>=0) row("Toe",tip,"off",now+". The car pushes on turn-in, so a little toe-out is the direction.",{area:"Corner entry", title:"a little front toe-out", opts:[["Front toe −0.5 mm (more toe-out)",one(e,-0.5)]], why:"The car is slow to turn in on the brakes. A little front toe-out sharpens the first bite."});
+      else row("Toe",tip,"ok",now+". This is the garage value: toe also shifts as the suspension moves, by an amount that differs per car."); } }
+  row("Dampers","Last thing to touch, and only if something feels seriously wrong.","ok","The app lists damper changes after other changes of the same importance.");
+  const ord=["Rake (ride height)","Anti-roll bars","Diff preload","Springs","Dampers"], at=r=>{ const i=ord.indexOf(r.n); return i<0?99:i; };
+  return out.map((r,i)=>[r,i]).sort((a,b)=>at(a[0])-at(b[0])||a[1]-b[1]).map(x=>x[0]);
+}
+// the order to work through a setup: rear ride height, anti-roll bars, preload, springs; dampers last
+function yuriRank(s){ if (s.area==="Dampers") return 9; const o=s.opts.find(o=>!o.limit)||s.opts[0], k=o?o.ch.map(c=>c.e.path.toLowerCase()):[];
+  if (k.some(p=>/rideheight$/.test(p)&&/rear/.test(p))) return 0; if (k.some(p=>/(^|\.)(arb|rarb|farb)[a-z]*$/.test(p))) return 1;
+  if (k.some(p=>/preload$/.test(p))) return 2; if (k.some(p=>/springrate$/.test(p))) return 3; return 5; }
+function yuriHTML(run){
+  const A=run.A, gt3=isGT3(run); if (!gt3) return `<h3 style="margin:16px 0 6px">Yuri's baseline</h3><p class="muted" style="font-size:12px">These starting-point tips are for GT3 cars, so they aren't used for this one.</p>`;
+  if (!A || A.error) return "";
+  if (!yuriDry(run)) return `<h3 style="margin:16px 0 6px">Yuri's baseline</h3><p class="muted" style="font-size:12px">These are dry-track tips, so they aren't used for this wet stint.</p>`;
+  const R=yuriChecks(run, A, settingsFor(run)), n=k=>R.filter(r=>r.state===k).length;
+  return `<h3 style="margin:16px 0 6px">Yuri's baseline <small class="muted" style="font-weight:400">a GT3 starting point, checked against this setup and stint: ${n("ok")} followed, ${n("off")} not, ${n("data")} where your data decides</small></h3>
+   <div class="tablewrap" id="yuribase"><table><tr><th style="width:15%">Setting</th><th style="width:30%">Tip</th><th style="width:14%">Status</th><th>Your car</th></tr>
+   ${R.map(r=>`<tr><td><b>${r.n}</b></td><td>${r.tip}</td><td><b style="color:${YURI_STATE[r.state][1]}">${YURI_STATE[r.state][0]}</b></td><td>${r.now}${r.sug?`<br><span class="muted">Try: ${r.sug.opts.map(o=>o[0]).join(", or ")}</span>`:""}</td></tr>`).join("")}</table></div>
+   <p class="muted" style="font-size:12px">Work from the top: rear ride height, anti-roll bars, preload and springs first, dampers last. The toe tip is from a comment on Yuri's video.</p>
+   <p class="muted" style="font-size:12px">These also feed the setup suggestions, at low priority. When your data points the other way, the data wins.</p>`;
+}
 // ---------- rules (Acura NSX GT3 manual + iRacing setup notes) ----------
 function suggest(run, A){
   const S=settingsFor(run), out=[];
@@ -2121,7 +2247,19 @@ function suggest(run, A){
       `The ${end} of the car touches the ground here on most laps. When it does, the floor stops making downforce and the tyres lose load for a moment, so the car snaps or pushes just there. ${phase==="braking"?"Stiffer low-speed compression slows the dive, a smaller bump-rubber gap catches it earlier, and more ride height gives more room.":phase==="bump"?"More high-speed compression stops the suspension using all its travel over the bump; more ride height gives more room.":phase==="corner"?"More ride height or stiffer springs keep the car off the ground as it rolls.":"Stiffer springs hold the car up as the downforce builds; more ride height gives more room, at a small cost in downforce."} Change one thing and check it here on the next run.`,
       ps.map(p=>`${p.name||fmt(p.d/1000,2)+" km"}: ${Object.entries(p.who).map(([w,v])=>`${w} ${fmt(Math.max(0,v),1)} mm`).join(", ")} at ${fmt(p.v,0)} km/h, ${p.hardLaps} of ${p.of} laps`).join("; ")+".", "medium");
   }
-  out.sort((a,b)=>b.pr-a.pr);
+  // Yuri's baseline (GT3): low priority, so anything measured that moves the same setting the other way wins (resolveConflicts),
+  // and anything measured that asks for the same change absorbs it
+  if (isGT3(run) && yuriDry(run)) try {
+    for (const y of yuriChecks(run, A, S)) if (y.sug){
+      const chg=y.sug.opts.flatMap(o=>o[1]), dirY=c=>{ const r=resolve(run,c); return r&&!r.same?Math.sign(learnNum(r.raw)-learnNum(c.e.raw)):0; };
+      const has=out.find(s=>s.opts.some(o=>!o.limit && chg.length && chg.every(c=>o.ch.some(x=>x.e.path===c.e.path && x.res && !x.res.same && Math.sign(learnNum(x.res.raw)-learnNum(x.e.raw))===dirY(c)))));
+      if (has){ has.why += ` Yuri's baseline points the same way: ${y.sug.title}.`; continue; }
+      add(1, y.sug.area, `Yuri's baseline: ${y.sug.title}`, y.sug.opts.map(([l,ch])=>O(l, ch)), `${y.sug.why} Yuri's tip: ${y.tip}`, y.now, "low"); }
+    for (const s of out) if (s.title.startsWith("Yuri's baseline")) s.yuri=true;
+    for (const s of out) if (s.opts.some(o=>o.ch.some(c=>c.e.key.toLowerCase()==="rideheight" && !c.res.same))) s.why += " After a ride height change, check toe and camber and reset them.";
+  } catch(e){ console.error("yuri", e); }
+  const dl = s => isGT3(run) ? yuriRank(s) : 0;   // among equals: rear ride height, bars, preload, springs, the rest, dampers
+  out.sort((a,b)=>b.pr-a.pr || dl(a)-dl(b));
   return out;
 }
 
@@ -6984,6 +7122,7 @@ function guideHTML(run){
    ${carNotes.length?`<div class="sugg p1"><span class="tag">${esc(P.name||run.carName)}</span><ul style="margin:6px 0 0 18px">${carNotes.map(n=>`<li>${n}</li>`).join("")}</ul></div>`:""}
    <p class="muted" style="font-size:12px">Golden rule from every manual: change one thing at a time, then drive a few laps before deciding.</p>
    ${(()=>{ try { return finderHTML(run); } catch(e){ console.error("finder", e); return ""; } })()}
+   ${(()=>{ try { return yuriHTML(run); } catch(e){ console.error("yuri", e); return ""; } })()}
    <h3 style="margin:16px 0 6px">Quick fixes <small class="muted" style="font-weight:400">problem → what to try, in order (based on Chris Haye's setup cheat sheet; see also Coach Dave Academy and SimRacingCockpit's iRacing setup guides)</small></h3>
    <div class="tablewrap"><table><tr><th style="width:18%">Where</th><th style="width:22%">Problem</th><th>Try</th></tr>
      ${QUICK.map(([w,p,t])=>`<tr><td>${w}</td><td><b>${p}</b></td><td>${t}</td></tr>`).join("")}</table></div>
@@ -7898,7 +8037,7 @@ function sessionLaps(run, A){
     return A.rep.length + seen.reduce((a,r)=>a+(r.laps||0),0); } catch(e){ return A.rep.length; } }
 // one direction per setting: if two suggestions would move the same setting opposite ways, the higher-priority one wins
 function resolveConflicts(run, sug){
-  const conf={high:3, medium:2, low:1}, order=sug.map((s,i)=>i).sort((a,b)=>sug[b].pr-sug[a].pr || (conf[sug[b].conf]||0)-(conf[sug[a].conf]||0) || a-b);
+  const conf={high:3, medium:2, low:1}, order=sug.map((s,i)=>i).sort((a,b)=>sug[b].pr-sug[a].pr || (conf[sug[b].conf]||0)-(conf[sug[a].conf]||0) || (sug[a].yuri?1:0)-(sug[b].yuri?1:0) || a-b);   // a rule of thumb never beats a measurement
   const claim={}, drop=new Set();
   const dirOf = c => Math.sign(learnNum(c.res.raw)-learnNum(c.e.raw));
   for (const i of order){ const s=sug[i]; if (s.area==="Fuel") continue;
