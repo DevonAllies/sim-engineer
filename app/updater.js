@@ -14,10 +14,11 @@ function configured() {
 
 function set(s) { status = s; send(s); }
 
-function init(sendFn) {
+function init(sendFn, test) {
   send = sendFn;
   if (!configured()) { set({ state: 'off', reason: app.isPackaged ? 'Updates are not set up yet (no GitHub repository configured).' : 'Updates are off while running from source.' }); return; }
   ({ autoUpdater } = require('electron-updater'));
+  autoUpdater.allowPrerelease = !!test;   // test versions are GitHub pre-releases
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.on('checking-for-update', () => set({ state: 'checking' }));
@@ -32,7 +33,9 @@ function init(sendFn) {
 }
 
 function check() { if (autoUpdater && status.state !== 'downloading' && status.state !== 'ready') { set({ state: 'checking' }); autoUpdater.checkForUpdates().catch(() => {}); } return status; }
+// Settings > Get test versions: look again straight away when it's switched on
+function setTest(on) { if (autoUpdater) { autoUpdater.allowPrerelease = !!on; if (on) check(); } return status; }
 function install() { if (autoUpdater && status.state === 'ready') { app.isQuitting = true; autoUpdater.quitAndInstall(false, true); } }
 function current() { return status; }
 
-module.exports = { init, check, install, current };
+module.exports = { init, check, install, setTest, current };

@@ -101,6 +101,7 @@ contextBridge.exposeInMainWorld('se', {
   // updates
   updateStatus: () => ipcRenderer.invoke('update:status'),
   updateCheck: () => ipcRenderer.invoke('update:check'),
+  updateTest: (on) => ipcRenderer.invoke('update:test', on),
   updateInstall: () => ipcRenderer.invoke('update:install'),
   onUpdate: (cb) => ipcRenderer.on('update-status', (_e, s) => cb(s)),
 });

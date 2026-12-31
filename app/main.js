@@ -619,6 +619,7 @@ ipcMain.handle('plan:publish', (_e, p) => { latestPlan = p; for (const w of Obje
 ipcMain.handle('plan:get', () => latestPlan);
 ipcMain.handle('update:check', () => updater.check());
 ipcMain.handle('update:install', () => updater.install());
+ipcMain.handle('update:test', (_e, on) => { if (typeof on === 'boolean') { cfg.settings.testVersions = on; saveCfg(); updater.setTest(on); } return !!cfg.settings.testVersions; });
 
 // ---------- start ----------
 app.on('second-instance', showMain);
@@ -644,6 +645,6 @@ app.whenReady().then(async () => {
   createMain();
   createRadio();
   applyOverlays();
-  updater.init((s) => { if (main) main.webContents.send('update-status', s); });
+  updater.init((s) => { if (main) main.webContents.send('update-status', s); }, cfg.settings.testVersions);
 });
 ipcMain.handle('update:status', () => updater.current());

@@ -16,7 +16,7 @@ Built mainly around the **Acura NSX GT3 EVO 22**, with profiles for the other GT
 
 Your data stays on your PC in `Documents\Setup Engineer`; only the team folder is shared.
 
-**Updates:** from 0.13.4 on, the app checks this repo's [Releases](https://github.com/DevonAllies/sim-engineer/releases) every 4 hours, downloads a new version in the background and installs it when you close the app (one Windows admin click). Versions before 0.13.4 don't check: install 0.13.4 by hand once.
+**Updates:** from 0.13.4 on, the app checks this repo's [Releases](https://github.com/DevonAllies/sim-engineer/releases) every 4 hours, downloads a new version in the background and installs it when you close the app (one Windows admin click). Versions before 0.13.4 don't check: install 0.13.4 by hand once. **Settings → Updates → Get test versions** (off by default) also offers GitHub pre-releases, on that PC only.
 
 **Team folder and team events (set up once):** one person makes a folder in Google Drive, shares it (General access: *Anyone with the link*, *Editor*), and pastes that link in **Settings → Learning → Team folder → Team invite**, where it's saved for everyone. **Copy invite for Discord** writes the message for teammates; the steps are also in [TEAMMATES.md](TEAMMATES.md). Teammates paste the link in **Join a team**, add the folder to their Drive and pick it as their team folder. After that the folder simply grows: anyone starts an event on the **Team events** page and everyone else joins or not; only joined drivers share, only that car and track, and only compact laps and summaries (never .ibt files).
 
