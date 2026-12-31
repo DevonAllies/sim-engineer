@@ -25,16 +25,17 @@ const lrecSetup = r => r && r.garage ? lmuFromLive({garage:r.garage, car:"", veh
 
 // ---------- from the laps to setup changes ----------
 // Limits in degrees of extra steering (see app/lmu-analyse.js). First values, set on a Mercedes LMGT3 at Le Mans: some push is normal in
-// every car, and slow corners read less exactly, so they need more before it counts. Loose needs a slide seen, or a clearly negative reading.
-const LREC_PUSH={fast:1.0, slow:1.8}, LREC_LOOSE=0.2;
+// every car, and slow corners read less exactly, so they need a little more before it counts. Loose needs a slide seen, or a clearly negative reading.
+const LREC_PUSH={fast:1.0, slow:1.2}, LREC_LOOSE=0.2;
 // fixes that move grip forward at speed: not while the rear is loose in fast corners (and the other way round)
 const LREC_FWD=[["rwing",-1],["rhRL",1],["rhFL",-1]];
 function lrecFindings(r, s, S){
   const c=r.car, B=c&&c.balance, out=[], lapN=i=>{ const l=r.laps.find(x=>x.i===i); return l?l.n:"?"; }, deg=v=>`${v>=0?"+":"−"}${Math.abs(v).toFixed(1)}°`;
-  if (B && c.laps>=2) for (const [ph,sp,push,loose,name] of [["entry","fast","entry_us","entry_os","into fast corners"],["entry","slow","entry_us","entry_os","into slow corners"],["mid","fast","mid_us_fast","mid_os_fast","in the middle of fast corners"],
+  if (B && c.laps) for (const [ph,sp,push,loose,name] of [["entry","fast","entry_us","entry_os","into fast corners"],["entry","slow","entry_us","entry_os","into slow corners"],["mid","fast","mid_us_fast","mid_os_fast","in the middle of fast corners"],
       ["mid","slow","mid_us_slow","mid_os_slow","in the middle of slow corners"],["exit","fast","exit_us","exit_os","out of fast corners"],["exit","slow","exit_us","exit_os","out of slow corners"]]){
-    const b=B[ph+"_"+sp], sl=c.slides.filter(x=>!x.cold && x.phase===ph && x.fast===(sp==="fast")); if (!b || b.n<4 || b.laps<2) continue;
-    const seen=`balance ${deg(b.us)} over ${b.n} corners`;
+    const b=B[ph+"_"+sp], sl=c.slides.filter(x=>!x.cold && x.phase===ph && x.fast===(sp==="fast")); if (!b || b.n<3) continue;
+    const fr=lrecAvg(s.full.map(l=>lrecAvg((l.fast||[]).slice(0,2)))), rr=lrecAvg(s.full.map(l=>lrecAvg((l.fast||[]).slice(2,4))));
+    const seen=`balance ${deg(b.us)} over ${b.n} corners`+(ph==="mid"&&sp==="fast"&&b.us>LREC_PUSH.fast&&fr>rr+3?`. At speed the front rides ${lrecNum(fr,0)} mm high and the rear only ${lrecNum(rr,0)} mm`:"");
     if ((b.us<LREC_LOOSE && sl.length) || b.us<-0.3) out.push({sym:loose, side:"loose", sp, w:3+sl.length-b.us, t:`The rear is loose ${name}`, d:seen+(sl.length?`; ${sl.length===1?"a slide":sl.length+" slides"} caught at ${sl.slice(0,3).map(x=>`${(x.dist/1000).toFixed(1)} km on lap ${lapN(x.i)} (${x.v} km/h)`).join(", ")}`:"")});
     else if (b.us>LREC_PUSH[sp]) out.push({sym:push, side:"push", sp, w:b.us/LREC_PUSH[sp], t:`The front pushes ${name}`, d:seen}); }
   if (c && c.tc>0.15 && !out.some(f=>f.sym==="exit_os")) out.push({sym:"exit_os", side:"loose", sp:"slow", w:2, t:"TC is working hard out of corners", d:`active ${Math.round(c.tc*100)}% of the time on the throttle in corners`});
@@ -59,28 +60,49 @@ function lrecCold(r, s, S){
   const duct=["ductF","ductR"].map(id=>{ const x=S.vals.get(id), mm=x&&/^(\d+) ?mm$/.exec(x.t); return mm && x.v>0 && +mm[1]>0 ? `<b>${id==="ductF"?"Front":"Rear"} brake duct</b>: ${esc(x.t)} → <b>one step smaller</b>` : null; }).filter(Boolean);
   return {t:"You slid on cold tyres", d:`${sl.slice(0,3).map(x=>`${(x.dist/1000).toFixed(1)} km on lap ${lap(x.i).n} (${x.v} km/h), tyres averaging ${lrecNum(mean(lap(x.i)),0)} °C that lap`).join("; ")}. The warmest lap averaged ${lrecNum(top,0)} °C.`,
     b:`<p style="margin:0">No balance change for this: build up more gently until the tyres are warm.${duct.length?` To warm them sooner, close the brake ducts a step, then check the brakes don't overheat:</p><div style="margin:2px 0 0">${duct.join("<br>")}</div>`:"</p>"}`}; }
+// the setup to run next: the first fix of each finding, each setting once
+function lrecNext(F){
+  const out=[], used=new Set();
+  for (const f of F){ const a=f.fix[0]; if (!a || a.ch.some(c=>used.has(c.id))) continue; a.ch.forEach(c=>used.add(c.id)); out.push({f, fx:a}); }
+  return out; }
+// write it as a setup file: a saved setup of the same car gives the file, the recording gives every value, then the changes go on top
+async function lrecBase(r){
+  const key=(lmuKnown().__keys||{})[r.entry]; if (!key) return {why:"Load this car in the game once with the LMU setups page open, so the app knows which setup files belong to it."};
+  for (const f of (await lmuCall("lmuList")).files){ let P; try { P=lmuParse(await lmuCall("lmuRead", f.rel), f.rel); } catch(e){ continue; } if (P.carKey===key) return {P}; }
+  return {why:"Save your setup once in the game's garage, under any name. Then come back and the app can write the new one for you."}; }
+async function lrecSave(r, S, name){
+  const {P, why}=await lrecBase(r); if (!P) throw new Error(why);
+  const ch=new Map(); for (const [id,x] of S.vals){ const b=P.vals.get(id); if (b && b.v!==x.v && !/^(fuel|ve)$/.test(id)) ch.set(id, {id, from:b.v, to:x.v, t:x.t}); }
+  for (const n of lrecNext(lrecFindings(r, lrecSum(r), S))) for (const c of n.fx.ch){ const b=P.vals.get(c.id); if (!b) throw new Error("The saved setup has no "+LMU_KEYS.get(c.id).name.toLowerCase()); if (b.v===c.to) ch.delete(c.id); else ch.set(c.id, {id:c.id, from:b.v, to:c.to}); }
+  return lmuCall("lmuSave", P.rel, name, lmuWrite(P, [...ch.values()])); }
 function lrecSuggest(r, s, S){
   if (!S) return ""; const c=r.car, warm=s.full.filter(l=>!l.cold).length, few=warm<5, C=lrecCold(r,s,S), F=lrecFindings(r,s,S), Q=lrecRatio(s,S), li=[];
   const high=LMU_CORNERS.filter(([k])=>lmuCan(S,"press"+k) && S.vals.get("press"+k).v>0);
   const card=(n,t,d,body)=>`<div class="sugg p${n===1?2:1}"><h3 style="margin:0 0 4px">${n}. ${t}</h3><p class="muted" style="margin:0 0 6px">${d}</p>${body}</div>`;
-  let n=0;
+  let n=0; const next=lrecNext(F);
   if (C) li.push(card(++n, C.t, C.d, C.b));
   for (const f of F){ const [a,...more]=f.fix; n++;
-    li.push(card(n, f.t, f.d+".", a ? `<p style="margin:0">${f===F[0]?"<b>Change this first.</b> ":"If it's still there after that: "}${a.why}</p><div style="margin:2px 0 0">${lmuFixText(S,a)}</div>${more.length?`<details class="info" data-keep><summary>If that isn't enough</summary>${more.slice(0,3).map(m=>`<p style="margin:6px 0">${m.why}<br>${lmuFixText(S,m)}</p>`).join("")}</details>`:""}`
+    li.push(card(n, f.t, f.d+".", a ? `<p style="margin:0">${next.some(x=>x.f===f)?"":"After that, if it's still there: "}${a.why}</p><div style="margin:2px 0 0">${lmuFixText(S,a)}</div>${more.length?`<details class="info" data-keep><summary>If that isn't enough</summary>${more.slice(0,3).map(m=>`<p style="margin:6px 0">${m.why}<br>${lmuFixText(S,m)}</p>`).join("")}</details>`:""}`
       : `<p style="margin:0">${f.held?"Leave this for now: every fix for it would make the problem above worse. Drive again after the first change.":"No setting left on this car for it."}</p>`)); }
   if (high.length) li.push(card(++n,"Tyre pressure is above the minimum",high.map(k=>k[1].toLowerCase()).join(", ")+".","<p style=\"margin:0\">Set it to the garage minimum: the lowest pressure gives the most grip.</p>"));
   if (Q) li.push(card(++n, Q.steps<0?"You carry more fuel than the energy needs":"The fuel runs out before the energy", `You used ${lrecNum(Q.burn,2)} L for each 1% of virtual energy; the setup carries ${lrecNum(Q.now,2)}.`,
     `<p style="margin:0"><b>Fuel</b>: ${lrecNum(Q.now,2)} → <b>${lrecNum(Q.want,2)}</b>, ${Q.steps<0?`about ${Math.abs(Q.steps)} L lighter on a full tank`:"so both last the same"}. That keeps 2% spare. Fuel saving or pushing changes the ratio, so check it on a race run.</p>`));
-  const need=!s.full.length ? "No full laps in this run, so there's nothing to judge yet." : !c||!c.balance ? "The balance couldn't be read from this recording." : c.laps<2 ? `No balance changes yet: they need at least 2 full laps on warm tyres, and this run has ${warm}. Laps more than 5 °C below the warmest one don't count.` : "";
+  const need=!s.full.length ? "No full laps in this run, so there's nothing to judge yet." : !c||!c.balance ? "The balance couldn't be read from this recording." : !c.laps ? "No full lap on warm tyres in this run, so there are no balance changes from it. One more lap would do." : "";
   return `<h2 style="margin-top:18px">Suggested changes <small>from your laps and the setup you drove</small></h2>
-   ${need?`<p class="muted">${need}</p>`:few?`<p class="warn">Early read: only ${warm} full laps on warm tyres. Do 5 or more before trusting this.</p>`:""}
+   ${need?`<p class="muted">${need}</p>`:few?`<p class="warn">From ${warm} full lap${warm===1?"":"s"} on warm tyres, so it's a starting point: run it, then drive 5 laps and look here again.</p>`:""}
+   ${next.length?`<div class="sugg p2" style="margin-bottom:10px"><h3 style="margin:0 0 6px">Run this next</h3>${next.map(x=>`<div style="margin:4px 0">${lmuFixText(S,x.fx)}<br><span class="muted" style="font-size:12px">${x.f.t}: ${x.fx.why.charAt(0).toLowerCase()+x.fx.why.slice(1)}</span></div>`).join("")}<p class="muted" style="margin:8px 0 0;font-size:12px">Leave everything else as it was on this run.</p>
+     <div class="row" style="gap:8px;align-items:center;margin-top:8px"><input id="lrecname" value="${esc(LREC.newName||"SE next")}" style="width:200px"><button id="lrecsave">Write this setup for the game</button></div>${LREC.msg?`<p style="margin:8px 0 0">${esc(LREC.msg)}</p>`:""}</div><h3 style="margin:12px 0 6px">Why</h3>`:""}
    ${li.join("")||(need?"":`<p>Nothing stands out: balance, slides, TC, floor, pressures and fuel all look fine.</p>`)}
-   ${F.length?`<p class="muted" style="font-size:12px" data-keep>Balance compares your steering with what each corner needs: higher means the front pushes, near zero or below means the rear is loose. Off-track moments and laps on cold tyres are left out. Make one change, then drive 5 laps and compare the runs.</p>`:""}`; }
+   ${F.length?`<p class="muted" style="font-size:12px" data-keep>Balance compares your steering with what each corner needs: higher means the front pushes, near zero or below means the rear is loose. Off-track moments and laps on cold tyres are left out. </p>`:""}`; }
 
 const lrecGet = async name => { const r=await lmuCall("lmuRec", name); return r; };
 async function lrecRefresh(){
-  const L=await lmuCall("lmuRecs"); LREC.files=L.files; LREC.dir=L.dir; LREC.err="";
-  if (!L.files.some(f=>f.name===LREC.name)) LREC.name=(L.files[0]||{}).name||null;
+  const L=await lmuCall("lmuRecs"), was=new Set(LREC.files.map(f=>f.name)); LREC.files=L.files; LREC.dir=L.dir; LREC.err="";
+  // open the newest run with a full lap, also when a new one has appeared; a run of only an out lap has nothing to show
+  if (!L.files.some(f=>f.name===LREC.name) || L.files.some(f=>!was.has(f.name))){
+    const fresh=L.files.filter(f=>!was.has(f.name)).slice(0,6); let pick=null;
+    for (const f of fresh) try { if ((await lrecGet(f.name)).laps.some(l=>l.whole)){ pick=f.name; break; } } catch(e){}
+    if (pick || !L.files.some(f=>f.name===LREC.name)) LREC.name=pick||(L.files[0]||{}).name||null; }
   if (!L.files.some(f=>f.name===LREC.cmpName)) LREC.cmpName="";
   LREC.rec=LREC.cmp=null;
   if (LREC.name) LREC.rec=await lrecGet(LREC.name);
@@ -124,8 +146,10 @@ function lrecDraw(){
 function lrecWire(){
   const box=$("#lrecbox"), on=(q,ev,f)=>{ const e=box.querySelector(q); if (e) e[ev]=f; };
   const go=async f=>{ try { await f(); } catch(e){ LREC.err=e.message; } lrecDraw(); };
-  on("#lrecref","onclick",()=>go(lrecRefresh));
-  on("#lrecsrc","onchange",e=>{ const n=e.target.value; LREC.name=n; LREC.rec=null; LREC.err=""; lrecDraw(); go(async()=>{ const r=await lrecGet(n); if (LREC.name===n) LREC.rec=r; }); });
+  on("#lrecref","onclick",()=>{ LREC.msg=""; go(lrecRefresh); });
+  on("#lrecname","oninput",e=>{ LREC.newName=e.target.value; });
+  on("#lrecsave","onclick",async()=>{ try { const rel=await lrecSave(LREC.rec, lrecSetup(LREC.rec), LREC.newName||"SE next"); LREC.msg=`Saved as ${rel}. Load it from the setup list in the game's garage.`; } catch(e){ LREC.msg=e.message; } lrecDraw(); });
+  on("#lrecsrc","onchange",e=>{ const n=e.target.value; LREC.name=n; LREC.rec=null; LREC.err=""; LREC.msg=""; lrecDraw(); go(async()=>{ const r=await lrecGet(n); if (LREC.name===n) LREC.rec=r; }); });
   on("#lreccmp","onchange",e=>go(async()=>{ const n=e.target.value; LREC.cmpName=n; LREC.cmp=null; const r=n?await lrecGet(n):null; if (LREC.cmpName===n) LREC.cmp=r; }));
 }
 async function renderLmuRec(){

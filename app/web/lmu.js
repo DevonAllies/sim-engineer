@@ -47,14 +47,14 @@ function lmuParse(text, rel){
   return {src:"file", rel, text, vals, car:cls.replace(/_/g," "), carKey:lmuCarKey(veh), name:rel.replace(/\.svm$/i,"").split("\\").pop(), track:rel.includes("\\")?rel.split("\\")[0]:""};
 }
 function lmuFromLive(L){
-  const vals=new Map(); if (L.entry && L.car) lmuEntry(L.entry, L.car);
+  const vals=new Map(); if (L.entry && L.car) lmuEntry(L.entry, L.car, lmuCarKey(L.veh));
   for (const [id,k] of LMU_KEYS){ const g=L.garage[k.api]; if (g && g.available!==false) vals.set(id, {v:g.value, t:String(g.stringValue).trim(), n:g.maxValue}); }   // maxValue is the number of options: the last one is maxValue - 1
   return {src:"live", vals, car:L.car, carKey:lmuCarKey(L.veh), name:L.setup, track:L.track, unsaved:L.unsaved, fixed:L.fixed};
 }
 // what the game has told us per car: how many options each setting has, and the garage text of each index seen
 function lmuKnown(){ try { return JSON.parse(localStorage.getItem("se.lmu.cars")||"{}"); } catch(e){ return {}; } }
 // recordings only name the entry; remember which model it is ("Iron Lynx 2026 #61:LM" -> "Mercedes-AMG LMGT3")
-function lmuEntry(entry, car){ const K=lmuKnown(), E=K.__entries=K.__entries||{}; if (E[entry]===car) return; E[entry]=car; try { localStorage.setItem("se.lmu.cars", JSON.stringify(K)); } catch(e){} }
+function lmuEntry(entry, car, key){ const K=lmuKnown(), E=K.__entries=K.__entries||{}, Y=K.__keys=K.__keys||{}; if (E[entry]===car && Y[entry]===key) return; E[entry]=car; Y[entry]=key; try { localStorage.setItem("se.lmu.cars", JSON.stringify(K)); } catch(e){} }
 function lmuLearn(S){
   if (!S.carKey) return; const K=lmuKnown(), C=K[S.carKey]=K[S.carKey]||{n:{}, t:{}}, was=JSON.stringify(C);
   for (const [id,x] of S.vals){ if (x.n) C.n[id]=x.n; if (!lmuDead(x.t) && !/^step \d+, was /.test(x.t) && !/^(fuel|ve)$/.test(id)) (C.t[id]=C.t[id]||{})[x.v]=x.t; }
@@ -119,7 +119,7 @@ function lmuWrite(S, changes){
   const want=new Map(changes.map(c=>[LMU_KEYS.get(c.id).sec+"."+LMU_KEYS.get(c.id).key, c])); let sec="", done=0;
   const text=S.text.split(/(\r\n|\r|\n)/).map(ln=>{ const s=/^\[(\w+)\]/.exec(ln); if (s){ sec=s[1]; return ln; }
     const m=/^(?:\/\/)?(\w+Setting)=(\d+)\/\//.exec(ln), c=m && want.get(sec+"."+m[1]); if (!c) return ln;
-    done++; return `${m[1]}=${c.to}//${lmuText(S,c.id,c.to)||`step ${c.to}, was ${S.vals.get(c.id).t.replace(/, was .*/,"")}`}`; }).join("");
+    done++; return `${m[1]}=${c.to}//${c.t||lmuText(S,c.id,c.to)||`step ${c.to}, was ${S.vals.get(c.id).t.replace(/, was .*/,"")}`}`; }).join("");
   if (done!==changes.length) throw new Error("Not every setting was found in the file");
   return text;
 }
