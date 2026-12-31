@@ -36,7 +36,7 @@ function lrecFindings(r, s, S){
     const b=B[ph+"_"+sp], sl=c.slides.filter(x=>!x.cold && x.phase===ph && x.fast===(sp==="fast")); if (!b || b.n<3) continue;
     const fr=lrecAvg(s.full.map(l=>lrecAvg((l.fast||[]).slice(0,2)))), rr=lrecAvg(s.full.map(l=>lrecAvg((l.fast||[]).slice(2,4))));
     const seen=`balance ${deg(b.us)} over ${b.n} corners`+(ph==="mid"&&sp==="fast"&&b.us>LREC_PUSH.fast&&fr>rr+3?`. At speed the front rides ${lrecNum(fr,0)} mm high and the rear only ${lrecNum(rr,0)} mm`:"");
-    if ((b.us<LREC_LOOSE && sl.length) || b.us<-0.3) out.push({sym:loose, side:"loose", sp, w:3+sl.length-b.us, t:`The rear is loose ${name}`, d:seen+(sl.length?`; ${sl.length===1?"a slide":sl.length+" slides"} caught at ${sl.slice(0,3).map(x=>`${(x.dist/1000).toFixed(1)} km on lap ${lapN(x.i)} (${x.v} km/h)`).join(", ")}`:"")});
+    if (!c.coldOnly && ((b.us<LREC_LOOSE && sl.length) || b.us<-0.3)) out.push({sym:loose, side:"loose", sp, w:3+sl.length-b.us, t:`The rear is loose ${name}`, d:seen+(sl.length?`; ${sl.length===1?"a slide":sl.length+" slides"} caught at ${sl.slice(0,3).map(x=>`${(x.dist/1000).toFixed(1)} km on lap ${lapN(x.i)} (${x.v} km/h)`).join(", ")}`:"")});
     else if (b.us>LREC_PUSH[sp]) out.push({sym:push, side:"push", sp, w:b.us/LREC_PUSH[sp], t:`The front pushes ${name}`, d:seen}); }
   if (c && c.tc>0.15 && !out.some(f=>f.sym==="exit_os")) out.push({sym:"exit_os", side:"loose", sp:"slow", w:2, t:"TC is working hard out of corners", d:`active ${Math.round(c.tc*100)}% of the time on the throttle in corners`});
   for (const [a,b,sym,n] of [[0,1,"scrape","front"],[2,3,"scrape_r","rear"]]){ const low=lrecAvg(s.full.map(l=>Math.min((l.low||[])[a],(l.low||[])[b]))); if (low<5) out.push({sym, side:"", w:4, t:`The ${n} is close to the ground`, d:`down to ${lrecNum(low,1)} mm`}); }
@@ -53,13 +53,15 @@ function lrecFindings(r, s, S){
 function lrecRatio(s, S){
   const x=S.vals.get("fuel"), now=x&&/^\d\.\d\d$/.test(x.t)?+x.t:NaN; if (!s.hasVe || !(s.fuel>0) || !(now>0) || s.full.length<2) return null;
   const burn=s.fuel/s.ve, want=Math.ceil(burn*1.02*100)/100; return Math.abs(now-want)<0.015 ? null : {now, burn, want, steps:Math.round((want-now)*100)}; }
-// slides on tyres that were still warming up: a tyre problem, not a balance one. Smaller brake ducts keep more brake heat in the wheels.
+// tyres that slid while cold, or never got warm. LMU drivers put the best grip at about 80-90 C (not an official figure). Brake ducts are
+// no answer: in the recordings the wheel rims stay cooler than the tyres, so no brake heat gets into them.
+const LREC_WARM=80;
 function lrecCold(r, s, S){
-  const sl=((r.car||{}).slides||[]).filter(x=>x.cold); if (!sl.length) return null;
-  const mean=l=>lrecAvg(l.carcass||[]), top=Math.max(...r.laps.map(mean).filter(Number.isFinite)), lap=i=>r.laps.find(l=>l.i===i)||{};
-  const duct=["ductF","ductR"].map(id=>{ const x=S.vals.get(id), mm=x&&/^(\d+) ?mm$/.exec(x.t); return mm && x.v>0 && +mm[1]>0 ? `<b>${id==="ductF"?"Front":"Rear"} brake duct</b>: ${esc(x.t)} → <b>one step smaller</b>` : null; }).filter(Boolean);
-  return {t:"You slid on cold tyres", d:`${sl.slice(0,3).map(x=>`${(x.dist/1000).toFixed(1)} km on lap ${lap(x.i).n} (${x.v} km/h), tyres averaging ${lrecNum(mean(lap(x.i)),0)} °C that lap`).join("; ")}. The warmest lap averaged ${lrecNum(top,0)} °C.`,
-    b:`<p style="margin:0">No balance change for this: build up more gently until the tyres are warm.${duct.length?` To warm them sooner, close the brake ducts a step, then check the brakes don't overheat:</p><div style="margin:2px 0 0">${duct.join("<br>")}</div>`:"</p>"}`}; }
+  const mean=l=>lrecAvg(l.carcass||[]), tops=r.laps.map(mean).filter(Number.isFinite), top=Math.max(...tops), lap=i=>r.laps.find(l=>l.i===i)||{}, sl=((r.car||{}).slides||[]).filter(x=>x.cold);
+  if (!s.full.length || !tops.length || !(sl.length || top<LREC_WARM)) return null;
+  const hot=r.laps.find(l=>mean(l)===top), toe=top<LREC_WARM?lmuFix(S,[["toeF"],-1,"More front toe-out scrubs the front tyres, which adds heat, and helps turn-in. It costs a little top speed and wear"]):{off:1};
+  return {t:sl.length?"You slid on cold tyres":"The tyres don't get warm enough", d:`${sl.slice(0,3).map(x=>`Slide at ${(x.dist/1000).toFixed(1)} km on lap ${lap(x.i).n} (${x.v} km/h), tyres averaging ${lrecNum(mean(lap(x.i)),0)} °C that lap. `).join("")}Warmest lap: ${LREC_W.map((w,i)=>`${w.toLowerCase()} ${lrecNum(hot.carcass[i],0)}`).join(", ")} °C. LMU drivers aim for about 80–90 °C.`,
+    b:`<p style="margin:0">This is mostly driving, not setup: work the tyres with throttle and steering from the out lap on, but leave a margin on the brakes until they're warm. Don't count on the brake ducts: in the runs checked so far the wheel rims stayed cooler than the tyres, so no brake heat reached them.</p>${toe.off?"":`<p style="margin:6px 0 0">Setup change you can try on its own: ${toe.why.charAt(0).toLowerCase()+toe.why.slice(1)}.</p><div style="margin:2px 0 0">${lmuFixText(S,toe)}</div>`}`}; }
 // the setup to run next: the first fix of each finding, each setting once
 function lrecNext(F){
   const out=[], used=new Set();
@@ -87,13 +89,13 @@ function lrecSuggest(r, s, S){
   if (high.length) li.push(card(++n,"Tyre pressure is above the minimum",high.map(k=>k[1].toLowerCase()).join(", ")+".","<p style=\"margin:0\">Set it to the garage minimum: the lowest pressure gives the most grip.</p>"));
   if (Q) li.push(card(++n, Q.steps<0?"You carry more fuel than the energy needs":"The fuel runs out before the energy", `You used ${lrecNum(Q.burn,2)} L for each 1% of virtual energy; the setup carries ${lrecNum(Q.now,2)}.`,
     `<p style="margin:0"><b>Fuel</b>: ${lrecNum(Q.now,2)} → <b>${lrecNum(Q.want,2)}</b>, ${Q.steps<0?`about ${Math.abs(Q.steps)} L lighter on a full tank`:"so both last the same"}. That keeps 2% spare. Fuel saving or pushing changes the ratio, so check it on a race run.</p>`));
-  const need=!s.full.length ? "No full laps in this run, so there's nothing to judge yet." : !c||!c.balance ? "The balance couldn't be read from this recording." : !c.laps ? "No full lap on warm tyres in this run, so there are no balance changes from it. One more lap would do." : "";
+  const need=!s.full.length ? "No full laps in this run, so there's nothing to judge yet." : !c||!c.balance ? "The balance couldn't be read from this recording." : !c.laps ? "No full lap without a pit stop in this run, so there are no balance changes from it." : "";
   return `<h2 style="margin-top:18px">Suggested changes <small>from your laps and the setup you drove</small></h2>
-   ${need?`<p class="muted">${need}</p>`:few?`<p class="warn">From ${warm} full lap${warm===1?"":"s"} on warm tyres, so it's a starting point: run it, then drive 5 laps and look here again.</p>`:""}
+   ${need?`<p class="muted">${need}</p>`:few?`<p class="warn">${c.coldOnly?"Every full lap was on tyres still warming up, so this is only a first read: drive 5 more laps and look here again.</p>":`From ${warm} full lap${warm===1?"":"s"} on warm tyres, so it's a starting point: run it, then drive 5 laps and look here again.</p>`}`:""}
    ${next.length?`<div class="sugg p2" style="margin-bottom:10px"><h3 style="margin:0 0 6px">Run this next</h3>${next.map(x=>`<div style="margin:4px 0">${lmuFixText(S,x.fx)}<br><span class="muted" style="font-size:12px">${x.f.t}: ${x.fx.why.charAt(0).toLowerCase()+x.fx.why.slice(1)}</span></div>`).join("")}<p class="muted" style="margin:8px 0 0;font-size:12px">Leave everything else as it was on this run.</p>
      <div class="row" style="gap:8px;align-items:center;margin-top:8px"><input id="lrecname" value="${esc(LREC.newName||"SE next")}" style="width:200px"><button id="lrecsave">Write this setup for the game</button></div>${LREC.msg?`<p style="margin:8px 0 0">${esc(LREC.msg)}</p>`:""}</div><h3 style="margin:12px 0 6px">Why</h3>`:""}
    ${li.join("")||(need?"":`<p>Nothing stands out: balance, slides, TC, floor, pressures and fuel all look fine.</p>`)}
-   ${F.length?`<p class="muted" style="font-size:12px" data-keep>Balance compares your steering with what each corner needs: higher means the front pushes, near zero or below means the rear is loose. Off-track moments and laps on cold tyres are left out. </p>`:""}`; }
+   ${F.length?`<p class="muted" style="font-size:12px" data-keep>Balance compares your steering with what each corner needs: higher means the front pushes, near zero or below means the rear is loose. Off-track moments and laps on cold tyres are left out${c.coldOnly?", except the warmest one here":""}. </p>`:""}`; }
 
 const lrecGet = async name => { const r=await lmuCall("lmuRec", name); return r; };
 async function lrecRefresh(){
