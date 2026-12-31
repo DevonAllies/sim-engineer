@@ -33,7 +33,7 @@ function lrecFindings(r, s, S){
   const c=r.car, B=c&&c.balance, out=[], lapN=i=>{ const l=r.laps.find(x=>x.i===i); return l?l.n:"?"; }, deg=v=>`${v>=0?"+":"−"}${Math.abs(v).toFixed(1)}°`;
   if (B && c.laps>=2) for (const [ph,sp,push,loose,name] of [["entry","fast","entry_us","entry_os","into fast corners"],["entry","slow","entry_us","entry_os","into slow corners"],["mid","fast","mid_us_fast","mid_os_fast","in the middle of fast corners"],
       ["mid","slow","mid_us_slow","mid_os_slow","in the middle of slow corners"],["exit","fast","exit_us","exit_os","out of fast corners"],["exit","slow","exit_us","exit_os","out of slow corners"]]){
-    const b=B[ph+"_"+sp], sl=c.slides.filter(x=>x.phase===ph && x.fast===(sp==="fast")); if (!b || b.n<4 || b.laps<2) continue;
+    const b=B[ph+"_"+sp], sl=c.slides.filter(x=>!x.cold && x.phase===ph && x.fast===(sp==="fast")); if (!b || b.n<4 || b.laps<2) continue;
     const seen=`balance ${deg(b.us)} over ${b.n} corners`;
     if ((b.us<LREC_LOOSE && sl.length) || b.us<-0.3) out.push({sym:loose, side:"loose", sp, w:3+sl.length-b.us, t:`The rear is loose ${name}`, d:seen+(sl.length?`; ${sl.length===1?"a slide":sl.length+" slides"} caught at ${sl.slice(0,3).map(x=>`${(x.dist/1000).toFixed(1)} km on lap ${lapN(x.i)} (${x.v} km/h)`).join(", ")}`:"")});
     else if (b.us>LREC_PUSH[sp]) out.push({sym:push, side:"push", sp, w:b.us/LREC_PUSH[sp], t:`The front pushes ${name}`, d:seen}); }
@@ -52,22 +52,30 @@ function lrecFindings(r, s, S){
 function lrecRatio(s, S){
   const x=S.vals.get("fuel"), now=x&&/^\d\.\d\d$/.test(x.t)?+x.t:NaN; if (!s.hasVe || !(s.fuel>0) || !(now>0) || s.full.length<2) return null;
   const burn=s.fuel/s.ve, want=Math.ceil(burn*1.02*100)/100; return Math.abs(now-want)<0.015 ? null : {now, burn, want, steps:Math.round((want-now)*100)}; }
+// slides on tyres that were still warming up: a tyre problem, not a balance one. Smaller brake ducts keep more brake heat in the wheels.
+function lrecCold(r, s, S){
+  const sl=((r.car||{}).slides||[]).filter(x=>x.cold); if (!sl.length) return null;
+  const mean=l=>lrecAvg(l.carcass||[]), top=Math.max(...r.laps.map(mean).filter(Number.isFinite)), lap=i=>r.laps.find(l=>l.i===i)||{};
+  const duct=["ductF","ductR"].map(id=>{ const x=S.vals.get(id), mm=x&&/^(\d+) ?mm$/.exec(x.t); return mm && x.v>0 && +mm[1]>0 ? `<b>${id==="ductF"?"Front":"Rear"} brake duct</b>: ${esc(x.t)} → <b>one step smaller</b>` : null; }).filter(Boolean);
+  return {t:"You slid on cold tyres", d:`${sl.slice(0,3).map(x=>`${(x.dist/1000).toFixed(1)} km on lap ${lap(x.i).n} (${x.v} km/h), tyres averaging ${lrecNum(mean(lap(x.i)),0)} °C that lap`).join("; ")}. The warmest lap averaged ${lrecNum(top,0)} °C.`,
+    b:`<p style="margin:0">No balance change for this: build up more gently until the tyres are warm.${duct.length?` To warm them sooner, close the brake ducts a step, then check the brakes don't overheat:</p><div style="margin:2px 0 0">${duct.join("<br>")}</div>`:"</p>"}`}; }
 function lrecSuggest(r, s, S){
-  if (!S) return ""; const c=r.car, few=s.full.length<5, F=lrecFindings(r,s,S), Q=lrecRatio(s,S), li=[];
+  if (!S) return ""; const c=r.car, warm=s.full.filter(l=>!l.cold).length, few=warm<5, C=lrecCold(r,s,S), F=lrecFindings(r,s,S), Q=lrecRatio(s,S), li=[];
   const high=LMU_CORNERS.filter(([k])=>lmuCan(S,"press"+k) && S.vals.get("press"+k).v>0);
   const card=(n,t,d,body)=>`<div class="sugg p${n===1?2:1}"><h3 style="margin:0 0 4px">${n}. ${t}</h3><p class="muted" style="margin:0 0 6px">${d}</p>${body}</div>`;
   let n=0;
+  if (C) li.push(card(++n, C.t, C.d, C.b));
   for (const f of F){ const [a,...more]=f.fix; n++;
-    li.push(card(n, f.t, f.d+".", a ? `<p style="margin:0">${n===1?"<b>Change this first.</b> ":"If it's still there after that: "}${a.why}</p><div style="margin:2px 0 0">${lmuFixText(S,a)}</div>${more.length?`<details class="info" data-keep><summary>If that isn't enough</summary>${more.slice(0,3).map(m=>`<p style="margin:6px 0">${m.why}<br>${lmuFixText(S,m)}</p>`).join("")}</details>`:""}`
+    li.push(card(n, f.t, f.d+".", a ? `<p style="margin:0">${f===F[0]?"<b>Change this first.</b> ":"If it's still there after that: "}${a.why}</p><div style="margin:2px 0 0">${lmuFixText(S,a)}</div>${more.length?`<details class="info" data-keep><summary>If that isn't enough</summary>${more.slice(0,3).map(m=>`<p style="margin:6px 0">${m.why}<br>${lmuFixText(S,m)}</p>`).join("")}</details>`:""}`
       : `<p style="margin:0">${f.held?"Leave this for now: every fix for it would make the problem above worse. Drive again after the first change.":"No setting left on this car for it."}</p>`)); }
   if (high.length) li.push(card(++n,"Tyre pressure is above the minimum",high.map(k=>k[1].toLowerCase()).join(", ")+".","<p style=\"margin:0\">Set it to the garage minimum: the lowest pressure gives the most grip.</p>"));
   if (Q) li.push(card(++n, Q.steps<0?"You carry more fuel than the energy needs":"The fuel runs out before the energy", `You used ${lrecNum(Q.burn,2)} L for each 1% of virtual energy; the setup carries ${lrecNum(Q.now,2)}.`,
     `<p style="margin:0"><b>Fuel</b>: ${lrecNum(Q.now,2)} → <b>${lrecNum(Q.want,2)}</b>, ${Q.steps<0?`about ${Math.abs(Q.steps)} L lighter on a full tank`:"so both last the same"}. That keeps 2% spare. Fuel saving or pushing changes the ratio, so check it on a race run.</p>`));
-  const need=!c||!c.balance ? "The balance couldn't be read from this recording." : c.laps<2 ? "The balance needs at least 2 full laps without a pit stop." : "";
+  const need=!s.full.length ? "No full laps in this run, so there's nothing to judge yet." : !c||!c.balance ? "The balance couldn't be read from this recording." : c.laps<2 ? `No balance changes yet: they need at least 2 full laps on warm tyres, and this run has ${warm}. Laps more than 5 °C below the warmest one don't count.` : "";
   return `<h2 style="margin-top:18px">Suggested changes <small>from your laps and the setup you drove</small></h2>
-   ${need?`<p class="muted">${need}</p>`:few?`<p class="warn">Early read: only ${s.full.length} full laps. Do 5 or more before trusting this.</p>`:""}
+   ${need?`<p class="muted">${need}</p>`:few?`<p class="warn">Early read: only ${warm} full laps on warm tyres. Do 5 or more before trusting this.</p>`:""}
    ${li.join("")||(need?"":`<p>Nothing stands out: balance, slides, TC, floor, pressures and fuel all look fine.</p>`)}
-   ${F.length?`<p class="muted" style="font-size:12px" data-keep>Balance compares your steering with what each corner needs: higher means the front pushes, near zero or below means the rear is loose. Off-track moments are left out. Make one change, then drive 5 laps and compare the runs.</p>`:""}`; }
+   ${F.length?`<p class="muted" style="font-size:12px" data-keep>Balance compares your steering with what each corner needs: higher means the front pushes, near zero or below means the rear is loose. Off-track moments and laps on cold tyres are left out. Make one change, then drive 5 laps and compare the runs.</p>`:""}`; }
 
 const lrecGet = async name => { const r=await lmuCall("lmuRec", name); return r; };
 async function lrecRefresh(){
@@ -87,7 +95,7 @@ function lrecDraw(){
   if (!LREC.files.length){ box.innerHTML=head+`<p class="muted">No recordings yet. In Le Mans Ultimate, turn on Settings → Extra → Automatically Record Telemetry, drive a few laps, leave the session, then press Refresh.</p><button class="ghost" id="lrecref">Refresh</button>`; lrecWire(); return; }
   if (!r){ box.innerHTML=head+bar+`<p class="${LREC.err?"bad":"muted"}">${esc(LREC.err||"Reading the recording…")}</p>`; lrecWire(); return; }
   const s=lrecSum(r), S=lrecSetup(r), tile=(k,v,n)=>`<div class="stat"><div class="k">${k}</div><div class="v">${v}</div>${n?`<div class="muted" style="font-size:12px">${n}</div>`:""}</div>`;
-  const name=(l,i,offs)=>{ const k=lrecKind(r,l,i); return `<td style="white-space:nowrap"><b>${lrecOut(r,i)?"Out":l.n}</b>${k&&!lrecOut(r,i)?` <span class="tag">${k}</span>`:""}${!offs?"":((r.car||{}).offs||[]).filter(o=>o.i===l.i).map(o=>` <span class="tag" title="${o.wheels} wheels on grass, dirt or gravel">off at ${(o.dist/1000).toFixed(1)} km</span>`).join("")}</td>`; };
+  const name=(l,i,offs)=>{ const k=lrecKind(r,l,i); return `<td style="white-space:nowrap"><b>${lrecOut(r,i)?"Out":l.n}</b>${k&&!lrecOut(r,i)?` <span class="tag">${k}</span>`:""}${offs&&l.cold&&l.whole?' <span class="tag" title="tyres more than 5 °C below the warmest lap">cold tyres</span>':""}${!offs?"":((r.car||{}).offs||[]).filter(o=>o.i===l.i).map(o=>` <span class="tag" title="${o.wheels} wheels on grass, dirt or gravel">off at ${(o.dist/1000).toFixed(1)} km</span>`).join("")}</td>`; };
   const four=(a,d)=>LREC_W.map((_,w)=>`<td>${lrecNum((a||[])[w],d)}</td>`).join(""), avg4=(k,d)=>LREC_W.map((_,w)=>`<td><b>${lrecNum(lrecAvg(s.full.map(l=>(l[k]||[])[w])),d)}</b></td>`).join("");
   const table=(h,row,foot,offs)=>`<div class="tablewrap"><table><tr>${h.map(x=>`<th>${x}</th>`).join("")}</tr>${r.laps.map((l,i)=>`<tr>${name(l,i,offs)}${row(l,i)}</tr>`).join("")}${foot&&s.full.length>1?`<tr><td><b>Average, full laps</b></td>${foot}</tr>`:""}</table></div>`;
   const surf=(l,w)=>{ const a=[l.left,l.centre,l.right].map(x=>(x||[])[w]), o=w%2===0?a:[a[2],a[1],a[0]]; return o.map(v=>lrecNum(v,0)).join(" / "); };   // outside, centre, inside: a left tyre's outside edge is its left one

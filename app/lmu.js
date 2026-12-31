@@ -116,7 +116,7 @@ const QUERIES = {
       JOIN "SurfaceTypes" su ON su.rowid = k // 2 ORDER BY k`,
   track: 'SELECT avg(value) FROM "Track Temperature"', air: 'SELECT avg(value) FROM "Ambient Temperature"',
 };
-const CACHE_V = 3;   // raise when the numbers below change, so recordings are read again
+const CACHE_V = 4;   // raise when the numbers below change, so recordings are read again
 async function rec(name) {
   const g = await gameDir(); if (!g) throw new Error('Le Mans Ultimate not found');
   if (path.basename(String(name)) !== name || !/\.duckdb$/i.test(name)) throw new Error('Not an LMU recording');
@@ -155,7 +155,10 @@ function tidy(R) {
   let garage = null; try { garage = JSON.parse(meta.CarSetup); } catch (e) {}
   const clean = new Set(laps.filter((l) => l.whole && !l.pit).map((l) => l.i));
   const rows = R.trace.map((r) => r.map(Number)).filter((r) => clean.has(r[0])).map(([i, t, dist, ay, v, steer, thr, brk, tc, off]) => ({ i, t, dist, ay, v, steer, thr, brk, tc, off }));
-  const car = analyse(rows, meta.CarClass || '', garage && garage.VM_STEER_LOCK && garage.VM_STEER_LOCK.stringValue);
+  // no tyre window is published for LMU, so a lap is cold when its carcass average is over 5 C below the warmest lap of the run
+  const heat = (l) => (l.carcass.length === 4 && l.carcass.every(Number.isFinite) ? l.carcass.reduce((a, b) => a + b, 0) / 4 : NaN), top = Math.max(...laps.map(heat).filter(Number.isFinite));
+  for (const l of laps) l.cold = heat(l) < top - 5;
+  const car = analyse(rows, meta.CarClass || '', garage && garage.VM_STEER_LOCK && garage.VM_STEER_LOCK.stringValue, new Set(laps.filter((l) => l.cold).map((l) => l.i)));
   return { car, entry: meta.CarName || '', cls: meta.CarClass || '', track: meta.TrackLayout || meta.TrackName || '', session: meta.SessionType || '', weather: meta.WeatherConditions || '',
     trackTemp: num((R.track[0] || [])[0]), airTemp: num((R.air[0] || [])[0]), laps, garage };
 }
