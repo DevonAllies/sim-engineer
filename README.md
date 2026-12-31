@@ -28,6 +28,9 @@ Your data stays on your PC in `Documents\Setup Engineer`; only the team folder i
 
 ## What it does
 
+### Le Mans Ultimate setups
+The **LMU setups** page (installed app) shows the car in your LMU garage while the game runs, and every `.svm` in the game's `UserData\player\Settings`. Compare two setups, pick what the car is doing, and get the changes in garage steps. Ticked changes are saved as a new setup next to the original; existing files are never overwritten, and nothing is changed in the running game. Setting ranges are learned per car the first time you load it in the game with the page open. LMU telemetry isn't read yet, so these suggestions go by feel.
+
 ### Reading the car
 - **Recordings and live:** opens any `.ibt`; while you drive it reads the live feed through a small local bridge (`se-bridge.exe`). After a stint ends it reloads the stint's full recording.
 - **Live setup changes** are picked up mid-stint (garage changes without saving the setup), so the report always shows the setup you actually ran.

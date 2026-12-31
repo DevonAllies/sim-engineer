@@ -35,6 +35,7 @@
       "preload.js",
       "updater.js",
       "teamcloud.js",
+      "lmu.js",
       "package.json"
     ],
     "extraResources": [

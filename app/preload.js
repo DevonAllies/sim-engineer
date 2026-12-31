@@ -88,6 +88,11 @@ contextBridge.exposeInMainWorld('se', {
   radioGet: () => ipcRenderer.invoke('radio:get'),
   radioSet: (patch) => ipcRenderer.invoke('radio:set', patch),
   onRadioSettings: (cb) => ipcRenderer.on('radio-settings', (_e, s) => cb(s)),
+  // Le Mans Ultimate setups
+  lmuList: () => ipcRenderer.invoke('lmu:list'),
+  lmuRead: (rel) => ipcRenderer.invoke('lmu:read', rel),
+  lmuSave: (from, name, text) => ipcRenderer.invoke('lmu:save', from, name, text),
+  lmuLive: () => ipcRenderer.invoke('lmu:live'),
   // settings
   getSetting: (k) => ipcRenderer.invoke('settings:get', k),
   setSetting: (k, v) => ipcRenderer.invoke('settings:set', k, v),

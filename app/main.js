@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
 const updater = require('./updater');
+require('./lmu').register(ipcMain);   // Le Mans Ultimate setups
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');   // the team radio may speak without a click
