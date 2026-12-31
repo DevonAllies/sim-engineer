@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
+const { analyse } = require('./lmu-analyse');
 
 const API = 'http://127.0.0.1:6397/rest/garage/';   // the game's own local garage API, there while it runs
 
@@ -105,9 +106,17 @@ const QUERIES = {
   tread: perLap('Tyres Wear', each((w) => `last(value${w} ORDER BY tt)`)),
   low: perLap('RideHeights', each((w) => `quantile_cont(value${w}, 0.01) * 1000`)),
   fast: perLap('RideHeights', each((w) => `avg(value${w}) FILTER (WHERE kmh > 200) * 1000`), '(SELECT r.*, r.rowid AS rowid, v.value AS kmh FROM "RideHeights" r JOIN "Ground Speed" v ON v.rowid = r.rowid)'),
+  // ten samples a second from the last 15 finished laps, for the balance; channels run at 5, 10, 50 and 100 a second, so rows line up by position
+  trace: `WITH g AS (SELECT x.rowid k, x.value ay, s.a + x.rowid * (s.b - s.a) / greatest(c.n - 1, 1) tt FROM "G Force Lat" x, span s, (SELECT count(*) n FROM "G Force Lat") c),
+    keep AS (SELECT * FROM laps WHERE done AND i > 1 ORDER BY i DESC LIMIT 15)
+    SELECT i, tt, d.value, ay, v.value, st.value, th.value, br.value, tc.value::INT,
+      (su.value1 IN (2,3,4))::INT + (su.value2 IN (2,3,4))::INT + (su.value3 IN (2,3,4))::INT + (su.value4 IN (2,3,4))::INT
+    FROM g JOIN keep ON tt >= a AND tt < b JOIN "Lap Dist" d ON d.rowid = k JOIN "Ground Speed" v ON v.rowid = k * 10 JOIN "Steering Pos" st ON st.rowid = k * 10
+      JOIN "Throttle Pos" th ON th.rowid = k * 5 JOIN "Brake Pos" br ON br.rowid = k * 5 JOIN "TC" tc ON tc.rowid = k * 10
+      JOIN "SurfaceTypes" su ON su.rowid = k // 2 ORDER BY k`,
   track: 'SELECT avg(value) FROM "Track Temperature"', air: 'SELECT avg(value) FROM "Ambient Temperature"',
 };
-const CACHE_V = 1;   // raise when the numbers below change, so recordings are read again
+const CACHE_V = 3;   // raise when the numbers below change, so recordings are read again
 async function rec(name) {
   const g = await gameDir(); if (!g) throw new Error('Le Mans Ultimate not found');
   if (path.basename(String(name)) !== name || !/\.duckdb$/i.test(name)) throw new Error('Not an LMU recording');
@@ -139,12 +148,15 @@ function tidy(R) {
     i = +i; a = +a; b = +b; const whole = x > 0 && done === 'true', pit = inPit(a, b);
     const t = times.find(([ts, v]) => v > 0 && Math.abs(ts - b) < 1), g = (k) => M[k].get(i) || [];
     const s2 = sect.find(([ts, v]) => v === 2 && ts > a && ts < b), s3 = sect.find(([ts, v]) => v === 0 && ts > a && ts < b);   // LMU numbers the sectors 1, 2, 0
-    return { n: +n, secs: b - a, time: whole && t ? t[1] : null, whole, pit, sectors: whole && s2 && s3 && s3[0] > s2[0] ? [s2[0] - a, s3[0] - s2[0], b - s3[0]] : null,
+    return { i, n: +n, secs: b - a, time: whole && t ? t[1] : null, whole, pit, sectors: whole && s2 && s3 && s3[0] > s2[0] ? [s2[0] - a, s3[0] - s2[0], b - s3[0]] : null,
       vmax: g('speed')[0] ?? null, fuel: pit ? null : g('fuel')[0] ?? null, fuelLeft: g('fuel')[1] ?? null, ve: pit ? null : g('energy')[0] ?? null, veLeft: g('energy')[1] ?? null,
       press: g('press'), carcass: g('carcass'), left: g('left'), centre: g('centre'), right: g('right'), wear: pit ? [] : g('wear'), tread: g('tread'), low: g('low'), fast: g('fast') };
   });
   let garage = null; try { garage = JSON.parse(meta.CarSetup); } catch (e) {}
-  return { entry: meta.CarName || '', cls: meta.CarClass || '', track: meta.TrackLayout || meta.TrackName || '', session: meta.SessionType || '', weather: meta.WeatherConditions || '',
+  const clean = new Set(laps.filter((l) => l.whole && !l.pit).map((l) => l.i));
+  const rows = R.trace.map((r) => r.map(Number)).filter((r) => clean.has(r[0])).map(([i, t, dist, ay, v, steer, thr, brk, tc, off]) => ({ i, t, dist, ay, v, steer, thr, brk, tc, off }));
+  const car = analyse(rows, meta.CarClass || '', garage && garage.VM_STEER_LOCK && garage.VM_STEER_LOCK.stringValue);
+  return { car, entry: meta.CarName || '', cls: meta.CarClass || '', track: meta.TrackLayout || meta.TrackName || '', session: meta.SessionType || '', weather: meta.WeatherConditions || '',
     trackTemp: num((R.track[0] || [])[0]), airTemp: num((R.air[0] || [])[0]), laps, garage };
 }
 

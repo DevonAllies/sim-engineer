@@ -1,7 +1,7 @@
 {
   "name": "setup-engineer",
   "productName": "Setup Engineer",
-  "version": "0.16.47",
+  "version": "0.16.48",
   "description": "iRacing setup engineer and overlays",
   "main": "main.js",
   "author": "Setup Engineer",
@@ -36,6 +36,7 @@
       "updater.js",
       "teamcloud.js",
       "lmu.js",
+      "lmu-analyse.js",
       "package.json"
     ],
     "extraResources": [

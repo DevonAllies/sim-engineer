@@ -65,6 +65,11 @@ const lmuCan = (S,id) => { const x=S.vals.get(id), n=lmuCount(S,id); return !!x 
 // the garage text at another index: only if this car has shown it
 const lmuText = (S,id,v) => (((lmuKnown()[S.carKey]||{}).t||{})[id]||{})[v] || null;
 
+// the text to expect at another index where every car seen so far steps the same: brake bias 0.25% rearward, ride height 1 mm up
+function lmuGuess(S,id,v){ const x=S.vals.get(id), d=v-x.v, b=/^([\d.]+):([\d.]+)$/.exec(x.t), h=/^([\d.]+) cm$/.exec(x.t);
+  if (id==="bias" && b) return `about ${(+b[1]-d*0.25).toFixed(1)}:${(+b[2]+d*0.25).toFixed(1)}`;
+  return id.startsWith("rh") && h ? `about ${(+h[1]+d*0.1).toFixed(1)} cm` : null; }
+
 // ---------- symptoms: [settings, steps, why] in the order to try them ----------
 const lmuFr=x=>[x+"FL",x+"FR"], lmuRe=x=>[x+"RL",x+"RR"];
 const LMU_SYM = [
@@ -105,7 +110,7 @@ function lmuFixText(S, fx){
   for (const c of fx.ch){ const k=c.id.replace(/(F|R)[LR]$/,"$1"), wheel=k!==c.id, sig=k+c.from+">"+c.to; if (seen.has(sig)) continue; seen.add(sig);
     const same=wheel && fx.ch.filter(z=>z.id.replace(/(F|R)[LR]$/,"$1")===k).every(z=>z.from===c.from&&z.to===c.to);
     const nm=same ? LMU_WHEEL.find(w=>c.id.startsWith(w[0])&&c.id.length===w[0].length+2)[1]+(k.endsWith("F")?", both fronts":", both rears") : LMU_KEYS.get(c.id).name;
-    const d=c.to-c.from, t=lmuText(S,c.id,c.to);
+    const d=c.to-c.from, t=lmuText(S,c.id,c.to)||lmuGuess(S,c.id,c.to);
     rows.push(`<b>${esc(nm)}</b>: ${esc(S.vals.get(c.id).t)} → ${t?`<b>${esc(t)}</b> `:""}<span class="chg" style="padding:0 6px">${d>0?"+":"−"}${Math.abs(d)} step${Math.abs(d)===1?"":"s"}</span>`); }
   return rows.join("<br>");
 }
@@ -174,7 +179,7 @@ function lmuDraw(){
    ${LMU_NOTES.filter(n=>n[0].test(S.carKey)).map(n=>`<div class="sugg p1"><span class="tag">${n[1]}</span><ul style="margin:6px 0 0 18px">${n[2].map(t=>`<li>${t}</li>`).join("")}</ul><p class="muted" style="font-size:12px;margin:6px 0 0">From the <a style="color:var(--us)" href="${n[4]}" target="_blank">${n[3]}</a></p></div>`).join("")}
    <h3 style="margin:16px 0 6px">What's the car doing?</h3>
    <div class="finder">${[...new Set(LMU_SYM.map(s=>s.g))].map(g=>`<div class="fgrp"><span class="muted">${g}</span>${LMU_SYM.filter(s=>s.g===g).map(s=>`<span class="chip ${s.id===LMU.sym?"on":""}" data-lsym="${s.id}">${s.n}</span>`).join("")}</div>`).join("")}</div>
-   <div class="sugg p2" style="margin-top:8px"><h3 style="margin:0 0 4px">${sym.n}</h3><p style="margin:0">Try these in order, one at a time, with a few laps after each. This goes by what you feel: your LMU recordings aren't used here.</p>
+   <div class="sugg p2" style="margin-top:8px"><h3 style="margin:0 0 4px">${sym.n}</h3><p style="margin:0">Try these in order, one at a time, with a few laps after each. This goes by what you feel. <button class="ghost" id="lmutorec" style="padding:2px 10px">See the changes your laps suggest</button></p>
      <ol style="margin:4px 0 0 20px">${fixes}</ol>
      ${S.src==="file"
        ? `<div class="row" style="gap:8px;align-items:center;margin-top:10px"><input id="lmuname" value="${esc(LMU.newName||S.name+" SE")}" style="width:240px"><button id="lmusave" ${n?"":"disabled"}>Save as a new setup</button><span class="muted" style="font-size:12px">${n?`${n} setting${n===1?"":"s"} changed; the original stays as it is`:"Tick a change first"}</span></div>`
@@ -186,6 +191,7 @@ function lmuDraw(){
 function lmuWire(){
   const box=$("#lmubox"), on=(q,ev,f)=>{ const e=box.querySelector(q); if (e) e[ev]=f; };
   const go=async f=>{ try { await f(); } catch(e){ LMU.msg=e.message; } lmuDraw(); };
+  on("#lmutorec","onclick",()=>{ view="lmurec"; render(); window.scrollTo(0,0); });
   on("#lmuref","onclick",()=>go(async()=>{ LMU.msg=""; await lmuRefresh(); }));
   on("#lmusrc","onchange",e=>go(async()=>{ const s=e.target.value, S=await lmuLoad(s); LMU.src=s; LMU.S=S; LMU.pick.clear(); LMU.msg=""; LMU.newName=""; }));
   on("#lmucmp","onchange",e=>go(async()=>{ const s=e.target.value, C=await lmuLoad(s); LMU.cmpSrc=s; LMU.cmp=C; }));
