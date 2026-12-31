@@ -227,6 +227,7 @@ public class Bridge {
 
 static class Program {
     static int Main(string[] args) {
+        if (args.Length == 2 && args[0] == "--lmu-sql") return LmuSql.Run(args[1]);   // read a Le Mans Ultimate recording and quit
         int port = 8766, parent = 0; string web = AppDomain.CurrentDomain.BaseDirectory, logos = null;
         for (int i = 0; i + 1 < args.Length; i++) {
             if (args[i] == "--port") int.TryParse(args[i + 1], out port);

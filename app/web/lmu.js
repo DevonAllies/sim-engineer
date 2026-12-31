@@ -47,12 +47,14 @@ function lmuParse(text, rel){
   return {src:"file", rel, text, vals, car:cls.replace(/_/g," "), carKey:lmuCarKey(veh), name:rel.replace(/\.svm$/i,"").split("\\").pop(), track:rel.includes("\\")?rel.split("\\")[0]:""};
 }
 function lmuFromLive(L){
-  const vals=new Map();
+  const vals=new Map(); if (L.entry && L.car) lmuEntry(L.entry, L.car);
   for (const [id,k] of LMU_KEYS){ const g=L.garage[k.api]; if (g && g.available!==false) vals.set(id, {v:g.value, t:String(g.stringValue).trim(), n:g.maxValue}); }   // maxValue is the number of options: the last one is maxValue - 1
   return {src:"live", vals, car:L.car, carKey:lmuCarKey(L.veh), name:L.setup, track:L.track, unsaved:L.unsaved, fixed:L.fixed};
 }
 // what the game has told us per car: how many options each setting has, and the garage text of each index seen
 function lmuKnown(){ try { return JSON.parse(localStorage.getItem("se.lmu.cars")||"{}"); } catch(e){ return {}; } }
+// recordings only name the entry; remember which model it is ("Iron Lynx 2026 #61:LM" -> "Mercedes-AMG LMGT3")
+function lmuEntry(entry, car){ const K=lmuKnown(), E=K.__entries=K.__entries||{}; if (E[entry]===car) return; E[entry]=car; try { localStorage.setItem("se.lmu.cars", JSON.stringify(K)); } catch(e){} }
 function lmuLearn(S){
   if (!S.carKey) return; const K=lmuKnown(), C=K[S.carKey]=K[S.carKey]||{n:{}, t:{}}, was=JSON.stringify(C);
   for (const [id,x] of S.vals){ if (x.n) C.n[id]=x.n; if (!lmuDead(x.t) && !/^step \d+, was /.test(x.t) && !/^(fuel|ve)$/.test(id)) (C.t[id]=C.t[id]||{})[x.v]=x.t; }
@@ -140,7 +142,7 @@ function lmuOptions(sel, none){
 }
 function lmuCell(S, C, id){
   const x=S.vals.get(id), y=C&&C.vals.get(id); if (!x) return "–";
-  const n=lmuCount(S,id), diff=y && (y.t!==x.t || y.v!==x.v);
+  const n=lmuCount(S,id), diff=y && (y.t!==x.t || (y.v!==x.v && !id.startsWith("tyre")));
   return `<span title="step ${x.v}${n?` of 0 to ${n-1}`:""}">${esc(x.t||String(x.v))}</span>${diff?` <b class="warn">vs ${esc(y.t||String(y.v))}</b>`:""}`;
 }
 function lmuSheet(S, C){
@@ -172,7 +174,7 @@ function lmuDraw(){
    ${LMU_NOTES.filter(n=>n[0].test(S.carKey)).map(n=>`<div class="sugg p1"><span class="tag">${n[1]}</span><ul style="margin:6px 0 0 18px">${n[2].map(t=>`<li>${t}</li>`).join("")}</ul><p class="muted" style="font-size:12px;margin:6px 0 0">From the <a style="color:var(--us)" href="${n[4]}" target="_blank">${n[3]}</a></p></div>`).join("")}
    <h3 style="margin:16px 0 6px">What's the car doing?</h3>
    <div class="finder">${[...new Set(LMU_SYM.map(s=>s.g))].map(g=>`<div class="fgrp"><span class="muted">${g}</span>${LMU_SYM.filter(s=>s.g===g).map(s=>`<span class="chip ${s.id===LMU.sym?"on":""}" data-lsym="${s.id}">${s.n}</span>`).join("")}</div>`).join("")}</div>
-   <div class="sugg p2" style="margin-top:8px"><h3 style="margin:0 0 4px">${sym.n}</h3><p style="margin:0">Try these in order, one at a time, with a few laps after each. This goes by what you feel: LMU telemetry isn't read.</p>
+   <div class="sugg p2" style="margin-top:8px"><h3 style="margin:0 0 4px">${sym.n}</h3><p style="margin:0">Try these in order, one at a time, with a few laps after each. This goes by what you feel: your LMU recordings aren't used here.</p>
      <ol style="margin:4px 0 0 20px">${fixes}</ol>
      ${S.src==="file"
        ? `<div class="row" style="gap:8px;align-items:center;margin-top:10px"><input id="lmuname" value="${esc(LMU.newName||S.name+" SE")}" style="width:240px"><button id="lmusave" ${n?"":"disabled"}>Save as a new setup</button><span class="muted" style="font-size:12px">${n?`${n} setting${n===1?"":"s"} changed; the original stays as it is`:"Tick a change first"}</span></div>`

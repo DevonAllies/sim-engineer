@@ -93,6 +93,8 @@ contextBridge.exposeInMainWorld('se', {
   lmuRead: (rel) => ipcRenderer.invoke('lmu:read', rel),
   lmuSave: (from, name, text) => ipcRenderer.invoke('lmu:save', from, name, text),
   lmuLive: () => ipcRenderer.invoke('lmu:live'),
+  lmuRecs: () => ipcRenderer.invoke('lmu:recs'),
+  lmuRec: (name) => ipcRenderer.invoke('lmu:rec', name),
   // settings
   getSetting: (k) => ipcRenderer.invoke('settings:get', k),
   setSetting: (k, v) => ipcRenderer.invoke('settings:set', k, v),

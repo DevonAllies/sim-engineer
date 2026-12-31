@@ -327,6 +327,7 @@ html.wb .side .tab{font-size:13.5px;padding:7px 10px}
     <section id="p-schedule" class="panel hidden"><div id="schedbox"><p class="muted">Loading the schedule…</p></div></section>
     <section id="p-tracks" class="panel hidden"><div id="tracksbox"></div></section>
     <section id="p-lmu" class="panel hidden"><div id="lmubox"></div></section>
+    <section id="p-lmurec" class="panel hidden"><div id="lrecbox"></div></section>
     <section id="p-tunnel" class="panel hidden"><div id="tunnelbox"></div></section>
     <section id="p-drills" class="panel hidden"><div id="drillsbox"></div></section>
     <section id="p-events" class="panel hidden"><div id="eventsbox"></div></section>
@@ -350,6 +351,7 @@ html.wb .side .tab{font-size:13.5px;padding:7px 10px}
 </main>
 
 <script src="lmu.js"></script>
+<script src="lmu-rec.js"></script>
 <script>
 "use strict";
 // ---------- car profiles (from iRacing's user manuals; picked automatically from the telemetry's CarPath) ----------
@@ -2872,7 +2874,7 @@ const TAB_GROUPS = [
 const AREAS = { tyres:["Tyres","Tyre wear"], aero:["Aero platform","Aero trim","Gearing"], balance:["Balance","Corner entry","Corner exit"], brakes:["Brakes"], dampers:["Dampers","Track"], fuel:["Fuel"] };
 const areaSug = (run,k) => run.sug.filter(s=>AREAS[k].includes(s.area));
 // ---------- sidebar: App panels (always) + Session windows (when a session is selected) ----------
-const PANELS = [["live","Live"],["drivers","Drivers"],["recordings","Recordings"],["schedule","Schedule"],["tracks","Tracks"],["lmu","LMU setups"],["tunnel","Wind tunnel"],["drills","Drills"],["events","Team events"],["overlays","Overlays"],["settings","Settings"]];
+const PANELS = [["live","Live"],["drivers","Drivers"],["recordings","Recordings"],["schedule","Schedule"],["tracks","Tracks"],["lmu","LMU setups"],["lmurec","LMU recordings"],["tunnel","Wind tunnel"],["drills","Drills"],["events","Team events"],["overlays","Overlays"],["settings","Settings"]];
 // ---------- the iRacing season schedule (parsed from iRacing's season schedule PDF into schedule.json: app/scripts/parse-schedule.js) ----------
 let SCHED=null, SCHED_LOAD=null;
 function schedLoad(){ if (SCHED || SCHED_LOAD) return SCHED_LOAD; SCHED_LOAD=fetch("schedule.json",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{ SCHED=j||{series:[]}; if (view==="schedule") renderSchedule(); if (view==="learn" && runs.length) render(); return SCHED; }).catch(()=>{ SCHED={series:[]}; }); return SCHED_LOAD; }
@@ -4042,6 +4044,7 @@ addEventListener("scroll", fitSoon, {passive:true}); addEventListener("resize", 
 new MutationObserver(fitSoon).observe(document.documentElement, {childList:true, subtree:true});
 // which game the page on screen is about: shown at the top of every page, and as the sidebar's group headings
 const SIM = v => v==="lmu" ? {c:"lmu", n:"Le Mans Ultimate", t:"Data on this page: LMU's garage and your LMU setup files."}
+  : v==="lmurec" ? {c:"lmu", n:"Le Mans Ultimate", t:"Data on this page: your LMU telemetry recordings."}
   : v==="settings" ? {c:"app", n:"App settings", t:"The car targets here are for iRacing cars."}
   : {c:"ir", n:"iRacing", t:"Data on this page: iRacing."};
 function simBadge(){ const s=SIM(view), b=$("#simbadge"), t=$("#simtxt"); if (b){ b.className="sim "+s.c; b.textContent=s.n; } if (t) t.textContent=s.t; }
@@ -4049,7 +4052,7 @@ function renderNav(){
   simBadge();
   const run = runs[current];
   const badge = k => { if (!run || !run.sug || !AREAS[k]) return ""; const n=areaSug(run,k).filter(s=>s.pr>=2).length; return n? ` <span class="badge">${n}</span>` : ""; };
-  const panels = PANELS.filter(([k])=> k==="live"||k==="drivers" ? LIVE_OK : k==="overlays"||k==="lmu" ? APP_OK : true);
+  const panels = PANELS.filter(([k])=> k==="live"||k==="drivers" ? LIVE_OK : k==="overlays"||k==="lmu"||k==="lmurec" ? APP_OK : true);
   $("#sidenav").innerHTML = `${[["ir","iRacing"],["lmu","Le Mans Ultimate"],["app","App"]].map(([c,n])=>{ const l=panels.filter(([k])=>SIM(k).c===c); return l.length?`<div class="navh">${n}</div>${l.map(([k,t])=>`<button class="tab ${view===k?"on":""}" data-v="${k}">${t}</button>`).join("")}`:""; }).join("")}
     <div class="navh">iRacing stints${run?``:`<div class="muted" style="font-weight:400;text-transform:none;letter-spacing:0">drive, or open a recording</div>`}</div>
     ${runs.map((r,i)=>`<button class="tab stint ${i===current&&TABS.some(t=>t[0]===view)?"on":""}" data-run="${i}" title="${esc(r.name||"")}"><span><b>${esc(r.short)}</b><small>${esc(r.carName||r.carPath||"")}${r.A&&r.A.best&&r.A.best.time?" · "+fmtTime(r.A.best.time):""}</small></span></button>`).join("")}
@@ -4111,6 +4114,7 @@ function showPanels(){
   { const p=$("#p-schedule"); if (p){ p.classList.toggle("hidden", view!=="schedule"); if (view==="schedule") renderSchedule(); } }
   { const p=$("#p-tracks"); if (p){ p.classList.toggle("hidden", view!=="tracks"); if (view==="tracks") renderTracks(); } }
   { const p=$("#p-lmu"); if (p){ const was=!p.classList.contains("hidden"), on=view==="lmu" && APP_OK; p.classList.toggle("hidden", !on); if (on && !was) renderLmu(); } }
+  { const p=$("#p-lmurec"); if (p){ const was=!p.classList.contains("hidden"), on=view==="lmurec" && APP_OK; p.classList.toggle("hidden", !on); if (on && !was) renderLmuRec(); } }
   { const p=$("#p-tunnel"); if (p){ const was=!p.classList.contains("hidden"); p.classList.toggle("hidden", view!=="tunnel"); if (view==="tunnel" && !was) renderTunnel(); if (view!=="tunnel") TUN.anim=false; } }
   { const p=$("#p-events"); if (p){ const was=!p.classList.contains("hidden"); p.classList.toggle("hidden", view!=="events"); if (view==="events" && !was) renderEvents(); } }
   { const p=$("#p-drills"); if (p){ const was=!p.classList.contains("hidden"); p.classList.toggle("hidden", view!=="drills"); if (view==="drills" && !was) renderDrills(); } }
